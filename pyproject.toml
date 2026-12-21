@@ -52,9 +52,12 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["anpr", "scripts"]
+
 [tool.mypy]
 python_version = "3.11"
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 strict = true
 plugins = ["pydantic.mypy"]
 
@@ -66,6 +69,7 @@ init_forbid_extra = true
 minversion = "8.3"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
+markers = ["integration: opt-in tests using the supplied model and local media"]
 
 [tool.coverage.run]
 source = ["anpr"]
