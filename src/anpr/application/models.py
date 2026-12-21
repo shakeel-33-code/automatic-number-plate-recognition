@@ -1,0 +1,38 @@
+"""Image and frame data contracts at the application boundary."""
+
+from dataclasses import dataclass
+from typing import TypeAlias
+
+import numpy as np
+from numpy.typing import NDArray
+
+from anpr.application.exceptions import InvalidInputError
+from anpr.domain.models import FrameMetadata
+
+# Images use uint8 pixels. Frames are H x W x 3 BGR; plate crops may also be H x W grayscale.
+ImageArray: TypeAlias = NDArray[np.uint8]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Frame:
+    """A non-empty BGR image and its source metadata.
+
+    The image remains a mutable NumPy array owned by the caller. Components
+    receiving the frame must treat its pixels as read-only. Frame equality uses
+    object identity because comparing NumPy arrays requires explicit pixel comparison.
+    """
+
+    image: ImageArray
+    metadata: FrameMetadata
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.image, np.ndarray)
+            or self.image.dtype != np.uint8
+            or self.image.ndim != 3
+            or self.image.shape[2] != 3
+            or self.image.size == 0
+        ):
+            raise InvalidInputError("frame must be a non-empty uint8 BGR image")
+        if not isinstance(self.metadata, FrameMetadata):
+            raise InvalidInputError("frame requires FrameMetadata")

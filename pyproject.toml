@@ -1,0 +1,75 @@
+[project]
+name = "anpr"
+version = "0.1.0"
+description = "Automatic number plate recognition for image and video processing."
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "torch==2.9.1",
+    "torchvision==0.24.1",
+    # Both Ultralytics and EasyOCR share the headless cv2 distribution.
+    "ultralytics-opencv-headless==8.3.243",
+    "opencv-python-headless==4.12.0.88",
+    "numpy==2.2.6",
+    "easyocr==1.7.2",
+    "openpyxl>=3.1.5,<4",
+    "pydantic>=2.11,<3",
+    "pydantic-settings>=2.7,<3",
+    "typer>=0.16,<1",
+    "rich>=13.9,<16",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<10",
+    "pytest-cov>=6,<8",
+    "ruff>=0.11,<1",
+    "mypy>=1.15,<2",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+required-version = ">=0.14.0,<1"
+# The initial deployment target is Windows x86-64.
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+torchvision = { index = "pytorch-cu126" }
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src", "tests"]
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_typed = true
+init_forbid_extra = true
+
+[tool.pytest.ini_options]
+minversion = "8.3"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+
+[tool.coverage.run]
+source = ["anpr"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
