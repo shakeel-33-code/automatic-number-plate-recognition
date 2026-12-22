@@ -1,0 +1,1 @@
+"""Plate image preprocessing adapters."""

@@ -22,6 +22,8 @@ def test_default_configuration() -> None:
     assert settings.model_path == Path("models/anpr_model.pt")
     assert settings.inference_device == "auto"
     assert settings.input_image_size == 640
+    assert settings.detection_confidence == 0.25
+    assert settings.detection_iou_threshold == 0.45
     assert settings.ocr_device == "cpu"
     assert settings.frame_sampling_interval == 1
     assert settings.excel_output_path == Path("output/recognitions.xlsx")

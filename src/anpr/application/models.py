@@ -25,6 +25,18 @@ def validate_bgr_image(image: ImageArray) -> None:
         raise InvalidInputError("frame must be a non-empty uint8 BGR image")
 
 
+def validate_plate_image(image: ImageArray) -> None:
+    """Validate a non-empty grayscale or BGR uint8 plate image."""
+    if (
+        not isinstance(image, np.ndarray)
+        or image.dtype != np.uint8
+        or image.size == 0
+        or image.ndim not in (2, 3)
+        or (image.ndim == 3 and image.shape[2] != 3)
+    ):
+        raise InvalidInputError("plate crop must be a non-empty uint8 grayscale or BGR image")
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Frame:
     """A non-empty BGR image and its source metadata.

@@ -25,12 +25,20 @@ class Settings(BaseSettings):
 
     model_path: Path = Path("models/anpr_model.pt")
     inference_device: Device = "auto"
-    detection_confidence: Confidence = 0.50
+    detection_confidence: Confidence = 0.25
     detection_iou_threshold: Confidence = 0.45
     input_image_size: Annotated[int, Field(ge=32, multiple_of=32)] = 640
 
     ocr_confidence: Confidence = 0.50
     ocr_device: Device = "cpu"
+    ocr_model_dir: Path = Path("models/easyocr")
+    ocr_preprocess_target_height: Annotated[int, Field(ge=1)] = 64
+    ocr_preprocess_max_width: Annotated[int, Field(ge=1)] = 1024
+    ocr_preprocess_grayscale: bool = False
+    ocr_preprocess_clahe: bool = False
+    ocr_preprocess_denoise: bool = False
+    ocr_preprocess_sharpen: bool = False
+    ocr_preprocess_adaptive_threshold: bool = False
 
     frame_sampling_interval: Annotated[int, Field(ge=1)] = 1
     plate_crop_padding: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = 0.05
@@ -50,7 +58,7 @@ class Settings(BaseSettings):
             raise ValueError("model path must refer to a file")
         return path
 
-    @field_validator("input_dir", "output_dir")
+    @field_validator("input_dir", "output_dir", "ocr_model_dir")
     @classmethod
     def validate_directory(cls, path: Path) -> Path:
         if path.exists() and not path.is_dir():
