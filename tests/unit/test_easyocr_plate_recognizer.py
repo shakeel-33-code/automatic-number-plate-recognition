@@ -29,6 +29,7 @@ class StubReader:
         self.image: ImageArray | None = None
         self.options: dict[str, object] = {}
         self.failure: RuntimeError | None = None
+        self.crop_calls = 0
 
     def readtext(self, image: ImageArray, **options: object) -> list[object]:
         assert torch.is_inference_mode_enabled()
@@ -37,6 +38,11 @@ class StubReader:
         self.options = options
         if self.failure is not None:
             raise self.failure
+        return self.predictions
+
+    def recognize(self, image: ImageArray, **options: object) -> list[object]:
+        self.crop_calls += 1
+        assert "min_size" not in options
         return self.predictions
 
 
@@ -75,6 +81,20 @@ def test_single_line_regions_are_ordered_left_to_right(tmp_path: Path, reader: S
     assert result is not None
     assert result.raw_text == "AB 1234"
     assert result.confidence == pytest.approx((2 * 0.8 + 4 * 0.5) / 6)
+
+
+def test_recognition_only_uses_localized_crop_without_text_detection(
+    tmp_path: Path, reader: StubReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = Mock(return_value=reader)
+    monkeypatch.setattr(easyocr, "_create_reader", factory)
+    reader.predictions = [segment(0, 0, "AB12", 0.2)]
+    recognizer: PlateRecognizer = EasyOCRPlateRecognizer(
+        tmp_path, device="cpu", recognition_only=True
+    )
+    assert recognizer.recognize(np.zeros((8, 16), dtype=np.uint8)) is not None
+    factory.assert_called_once_with(tmp_path.resolve(), "cpu", False, recognition_only=True)
+    assert reader.crop_calls == 1 and reader.calls == 0
 
 
 def test_two_lines_are_read_top_to_bottom(tmp_path: Path, reader: StubReader) -> None:

@@ -30,8 +30,12 @@ class _Reader(Protocol):
 
     def readtext(self, image: ImageArray, **options: object) -> Sequence[object]: ...
 
+    def recognize(self, image: ImageArray, **options: object) -> Sequence[object]: ...
 
-def _create_reader(model_directory: Path, device: str, download_enabled: bool) -> _Reader:
+
+def _create_reader(
+    model_directory: Path, device: str, download_enabled: bool, *, recognition_only: bool = False
+) -> _Reader:
     module = import_module("easyocr")
     reader_factory = cast(Callable[..., _Reader], module.Reader)
     return reader_factory(
@@ -40,6 +44,7 @@ def _create_reader(model_directory: Path, device: str, download_enabled: bool) -
         model_storage_directory=str(model_directory),
         user_network_directory=str(model_directory / "user_network"),
         download_enabled=download_enabled,
+        detector=not recognition_only,
         verbose=False,
     )
 
@@ -120,12 +125,25 @@ class EasyOCRPlateRecognizer:
     """Reuse one English EasyOCR reader and return standardized raw OCR results."""
 
     def __init__(
-        self, model_directory: Path, *, device: str, download_enabled: bool = False
+        self,
+        model_directory: Path,
+        *,
+        device: str,
+        download_enabled: bool = False,
+        recognition_only: bool = False,
     ) -> None:
         started = perf_counter()
         self._device = str(resolve_device(device))
+        self._recognition_only = recognition_only
         try:
-            self._reader = _create_reader(model_directory.resolve(), self._device, download_enabled)
+            if recognition_only:
+                self._reader = _create_reader(
+                    model_directory.resolve(), self._device, download_enabled, recognition_only=True
+                )
+            else:
+                self._reader = _create_reader(
+                    model_directory.resolve(), self._device, download_enabled
+                )
         except (
             OSError,
             RuntimeError,
@@ -161,17 +179,19 @@ class EasyOCRPlateRecognizer:
         started = perf_counter()
         try:
             with torch.inference_mode():
-                predictions = self._reader.readtext(
-                    plate_image,
+                options = dict(
                     decoder="greedy",
                     allowlist=PLATE_CHARACTERS,
                     detail=1,
                     paragraph=False,
                     batch_size=1,
                     workers=0,
-                    min_size=3,
                     contrast_ths=0.0,
                 )
+                if self._recognition_only:
+                    predictions = self._reader.recognize(plate_image, **options)
+                else:
+                    predictions = self._reader.readtext(plate_image, min_size=3, **options)
             if not isinstance(predictions, (tuple, list)):
                 raise RecognitionError("EasyOCR returned an invalid recognition result")
             result = _combine_regions(predictions)

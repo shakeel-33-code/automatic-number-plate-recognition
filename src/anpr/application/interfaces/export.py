@@ -1,9 +1,14 @@
 """Provider-independent result export contract."""
 
-from collections.abc import Iterable
-from typing import Protocol
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING, Protocol
 
 from anpr.domain.models import PlateEvent
+
+if TYPE_CHECKING:
+    from anpr.application.reporting import ProcessingSummary, ReportRecord
 
 
 class ResultExporter(Protocol):
@@ -20,5 +25,20 @@ class ResultExporter(Protocol):
         The caller owns the iterable. The exporter manages its output resources,
         releases them on success or failure, and protects existing destinations
         and incomplete output according to the configured destination policy.
+        """
+        ...
+
+
+class ReportExporter(Protocol):
+    """Consume consolidated recognition outcomes and a final processing summary."""
+
+    def export_report(
+        self, records: Iterable[ReportRecord], summary: Callable[[], ProcessingSummary]
+    ) -> None:
+        """Consume records once, then obtain measured statistics and finalize the report.
+
+        The summary callback is invoked only after successful record exhaustion. The caller
+        owns the iterable and provides one record per consolidated outcome. Preserve source
+        exceptions, raise ExportError for output failures and permit empty successful runs.
         """
         ...

@@ -19,6 +19,7 @@ from anpr.core.config import Settings
 from anpr.core.logging import configure_logging
 from anpr.domain.models import Detection, OCRResult
 from anpr.infrastructure.preprocessing.opencv import OpenCVPlatePreprocessor
+from anpr.infrastructure.recognition.factory import build_recognizer
 from scripts.evaluation_media import read_labeled_image
 from scripts.evaluation_metrics import ImageLabel, load_labels
 from scripts.recognition_metrics import (
@@ -31,7 +32,6 @@ from scripts.recognition_metrics import (
 from scripts.verify_recognition import (
     VerifiedPlate,
     build_detector,
-    build_reader,
     create_run_directory,
     encode_ocr,
     encode_outcome,
@@ -294,7 +294,7 @@ def main() -> None:
     detector = build_detector(settings)
     detector_initialization_ms = (perf_counter() - started) * 1000
     started = perf_counter()
-    reader = build_reader(settings, download_enabled=args.download_ocr_models)
+    reader = build_recognizer(settings, download_enabled=args.download_ocr_models)
     reader_initialization_ms = (perf_counter() - started) * 1000
     strategies = make_strategies(settings)
     pilot_names = choose_pilot(labels)

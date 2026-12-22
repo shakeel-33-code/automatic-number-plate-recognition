@@ -7,47 +7,20 @@ from collections.abc import Sequence
 from pathlib import Path
 from tempfile import mkdtemp
 from time import perf_counter
-from typing import cast
 
 import cv2
-import numpy as np
 from pydantic import ValidationError
 
-from anpr.application.exceptions import InvalidInputError
-from anpr.application.models import ImageArray, validate_bgr_image
+from anpr.application.models import ImageArray
 from anpr.core.config import Settings
 from anpr.core.logging import configure_logging
 from anpr.domain.exceptions import ANPRError
 from anpr.domain.models import Detection
 from anpr.infrastructure.detection.yolo import YOLOPlateDetector
+from anpr.infrastructure.media.opencv import IMAGE_SUFFIXES as IMAGE_SUFFIXES
+from anpr.infrastructure.media.opencv import read_image as read_image
 
 logger = logging.getLogger("anpr.verification")
-IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
-
-
-def read_image(path: Path, *, max_bytes: int, max_pixels: int) -> ImageArray:
-    """Decode a bounded local image, including Windows paths containing Unicode."""
-    if max_bytes < 1 or max_pixels < 1:
-        raise InvalidInputError("Image size limits must be positive")
-    if path.suffix.lower() not in IMAGE_SUFFIXES or not path.is_file():
-        raise InvalidInputError(f"Expected a supported local image file: {path}")
-
-    try:
-        with path.open("rb") as source:
-            encoded = source.read(max_bytes + 1)
-        if not encoded or len(encoded) > max_bytes:
-            raise InvalidInputError("Image file is empty or exceeds the configured size limit")
-        image = cast(
-            ImageArray, cv2.imdecode(np.frombuffer(encoded, dtype=np.uint8), cv2.IMREAD_COLOR)
-        )
-    except (OSError, cv2.error) as exc:
-        raise InvalidInputError(f"Unable to read image: {path}") from exc
-
-    validate_bgr_image(image)
-    height, width = image.shape[:2]
-    if height * width > max_pixels:
-        raise InvalidInputError("Decoded image exceeds the configured pixel limit")
-    return image
 
 
 def annotate_image(image: ImageArray, detections: Sequence[Detection]) -> ImageArray:

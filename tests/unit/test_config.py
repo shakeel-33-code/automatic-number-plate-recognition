@@ -24,8 +24,15 @@ def test_default_configuration() -> None:
     assert settings.input_image_size == 640
     assert settings.detection_confidence == 0.25
     assert settings.detection_iou_threshold == 0.45
+    assert settings.ocr_provider == "paddleocr"
     assert settings.ocr_device == "cpu"
+    assert settings.registration_minimum_confidence == 0.95
+    assert not settings.registration_automatic_acceptance
+    assert settings.registration_refinement_enabled
     assert settings.frame_sampling_interval == 1
+    assert settings.tracking_iou_threshold == 0.30
+    assert settings.track_observation_history == 24
+    assert settings.track_consensus_minimum_support == 2
     assert settings.excel_output_path == Path("output/recognitions.xlsx")
 
 
@@ -50,6 +57,27 @@ def test_environment_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     assert settings.detection_confidence == 0.75
     assert settings.frame_sampling_interval == 3
     assert settings.excel_output_path == tmp_path / "results.xlsx"
+
+
+def test_registration_prefix_overrides_are_validated(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "PB" in Settings(_env_file=None).enabled_registration_prefixes
+    monkeypatch.setenv("ANPR_REGISTRATION_STATE_PREFIXES", '["MH", "DL"]')
+    assert Settings(_env_file=None).enabled_registration_prefixes == {"MH", "DL"}
+    monkeypatch.setenv("ANPR_REGISTRATION_STATE_PREFIXES", "[]")
+    assert Settings(_env_file=None).enabled_registration_prefixes == set()
+    monkeypatch.setenv("ANPR_REGISTRATION_STATE_PREFIXES", '["mh"]')
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_video_consensus_history_is_validated(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANPR_TRACK_OBSERVATION_HISTORY", "3")
+    monkeypatch.setenv("ANPR_TRACK_CONSENSUS_MINIMUM_SUPPORT", "4")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+    monkeypatch.setenv("ANPR_TRACK_CONSENSUS_MINIMUM_SUPPORT", "2")
+    monkeypatch.setenv("ANPR_TRACK_CONSENSUS_STRATEGY", "weighted")
+    assert Settings(_env_file=None).track_consensus_strategy.value == "weighted"
 
 
 def test_dotenv_and_environment_precedence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

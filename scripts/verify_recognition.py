@@ -23,7 +23,7 @@ from anpr.domain.exceptions import ANPRError
 from anpr.domain.models import Detection, OCRResult
 from anpr.infrastructure.detection.yolo import YOLOPlateDetector
 from anpr.infrastructure.preprocessing.opencv import OpenCVPlatePreprocessor
-from anpr.infrastructure.recognition.easyocr import EasyOCRPlateRecognizer
+from anpr.infrastructure.recognition.factory import build_recognizer
 from scripts.evaluation_metrics import ImageLabel, encode_detections, load_labels
 from scripts.recognition_metrics import (
     evaluate_recognition,
@@ -52,12 +52,6 @@ def build_detector(settings: Settings) -> YOLOPlateDetector:
         iou_threshold=settings.detection_iou_threshold,
         image_size=settings.input_image_size,
         device=settings.inference_device,
-    )
-
-
-def build_reader(settings: Settings, *, download_enabled: bool = False) -> EasyOCRPlateRecognizer:
-    return EasyOCRPlateRecognizer(
-        settings.ocr_model_dir, device=settings.ocr_device, download_enabled=download_enabled
     )
 
 
@@ -226,7 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         detector = build_detector(settings)
         detector_initialization_ms = (perf_counter() - started) * 1000
         started = perf_counter()
-        reader = build_reader(settings, download_enabled=args.download_ocr_models)
+        reader = build_recognizer(settings, download_enabled=args.download_ocr_models)
         ocr_initialization_ms = (perf_counter() - started) * 1000
         service = PlateRecognitionService(
             reader, build_preprocessor(settings), settings.ocr_confidence
@@ -280,6 +274,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "recognized": total_recognized,
             "detector_device": detector.device,
             "ocr_device": reader.device,
+            "ocr_provider": settings.ocr_provider,
             "detector_initialization_ms": detector_initialization_ms,
             "ocr_initialization_ms": ocr_initialization_ms,
             "labelled_evaluation": asdict(evaluate_recognition(references, predictions))

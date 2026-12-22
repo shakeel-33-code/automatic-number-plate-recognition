@@ -1,13 +1,18 @@
 """Validated application settings loaded from environment variables or a dotenv file."""
 
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints, field_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from anpr.application.consensus import ConsensusStrategy
+from anpr.core.paths import validate_excel_filename
+from anpr.domain.registration import INDIAN_PREFIXES
 
 Device = Annotated[str, StringConstraints(pattern=r"^(auto|cpu|cuda(?::[0-9]+)?)$")]
 Confidence = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+StatePrefix = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
@@ -30,8 +35,10 @@ class Settings(BaseSettings):
     input_image_size: Annotated[int, Field(ge=32, multiple_of=32)] = 640
 
     ocr_confidence: Confidence = 0.50
+    ocr_provider: Literal["easyocr", "easyocr_crop", "paddleocr"] = "paddleocr"
     ocr_device: Device = "cpu"
     ocr_model_dir: Path = Path("models/easyocr")
+    paddle_ocr_model_dir: Path = Path("models/paddleocr/en_PP-OCRv5_mobile_rec_infer")
     ocr_preprocess_target_height: Annotated[int, Field(ge=1)] = 64
     ocr_preprocess_max_width: Annotated[int, Field(ge=1)] = 1024
     ocr_preprocess_grayscale: bool = False
@@ -40,14 +47,36 @@ class Settings(BaseSettings):
     ocr_preprocess_sharpen: bool = False
     ocr_preprocess_adaptive_threshold: bool = False
 
+    registration_state_prefixes: frozenset[StatePrefix] | None = None
+    registration_allow_bharat: bool = True
+    registration_minimum_confidence: Confidence = 0.95
+    registration_automatic_acceptance: bool = False
+    registration_refinement_enabled: bool = True
+    registration_refinement_horizontal_padding: Confidence = 0.08
+    registration_refinement_vertical_padding: Confidence = 0.03
+
     frame_sampling_interval: Annotated[int, Field(ge=1)] = 1
     plate_crop_padding: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = 0.05
     duplicate_suppression_window_seconds: Annotated[float, Field(ge=0.0, allow_inf_nan=False)] = 5.0
+    tracking_iou_threshold: Annotated[float, Field(gt=0.0, le=1.0, allow_inf_nan=False)] = 0.30
+    tracking_max_gap_seconds: Annotated[float, Field(gt=0.0, allow_inf_nan=False)] = 0.75
+    tracking_max_gap_source_frames: Annotated[int, Field(ge=1)] = 30
+    tracking_max_active_tracks: Annotated[int, Field(ge=1, le=1024)] = 128
+    track_observation_history: Annotated[int, Field(ge=2, le=200)] = 24
+    track_consensus_minimum_support: Annotated[int, Field(ge=2)] = 2
+    track_consensus_strategy: ConsensusStrategy = ConsensusStrategy.MAJORITY
 
     input_dir: Path = Path("input")
     output_dir: Path = Path("output")
     excel_filename: str = "recognitions.xlsx"
+    excel_overwrite: bool = False
     log_level: LogLevel = "INFO"
+
+    @model_validator(mode="after")
+    def validate_consensus_history(self) -> "Settings":
+        if self.track_consensus_minimum_support > self.track_observation_history:
+            raise ValueError("Track observation history must accommodate minimum consensus support")
+        return self
 
     @field_validator("model_path")
     @classmethod
@@ -58,7 +87,7 @@ class Settings(BaseSettings):
             raise ValueError("model path must refer to a file")
         return path
 
-    @field_validator("input_dir", "output_dir", "ocr_model_dir")
+    @field_validator("input_dir", "output_dir", "ocr_model_dir", "paddle_ocr_model_dir")
     @classmethod
     def validate_directory(cls, path: Path) -> Path:
         if path.exists() and not path.is_dir():
@@ -68,15 +97,14 @@ class Settings(BaseSettings):
     @field_validator("excel_filename")
     @classmethod
     def validate_excel_filename(cls, filename: str) -> str:
-        path = PureWindowsPath(filename)
-        if (
-            path.name != filename
-            or path.suffix.lower() != ".xlsx"
-            or path.is_reserved()
-            or any(character in '<>:"/\\|?*' or ord(character) < 32 for character in filename)
-        ):
-            raise ValueError("Excel output must be a .xlsx filename within the output directory")
-        return filename
+        return validate_excel_filename(filename)
+
+    @property
+    def enabled_registration_prefixes(self) -> frozenset[str]:
+        """Resolve the optional local prefix list, retaining an explicitly empty list."""
+        if self.registration_state_prefixes is None:
+            return INDIAN_PREFIXES
+        return self.registration_state_prefixes
 
     @property
     def excel_output_path(self) -> Path:
