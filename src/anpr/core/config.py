@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     ocr_model_dir: Path = Path("models/easyocr")
     paddle_ocr_model_dir: Path = Path("models/paddleocr/en_PP-OCRv5_mobile_rec_infer")
     paddle_ocr_python: Path = Path(".runtime/paddle-ocr/Scripts/python.exe")
+    paddle_ocr_startup_timeout_seconds: Annotated[float, Field(gt=0.0, allow_inf_nan=False)] = 60
+    paddle_ocr_request_timeout_seconds: Annotated[float, Field(gt=0.0, allow_inf_nan=False)] = 30
     ocr_preprocess_target_height: Annotated[int, Field(ge=1)] = 64
     ocr_preprocess_max_width: Annotated[int, Field(ge=1)] = 1024
     ocr_preprocess_grayscale: bool = False

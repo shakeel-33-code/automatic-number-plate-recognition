@@ -251,6 +251,22 @@ def test_source_generator_exception_propagates_and_spools_are_cleaned(tmp_path: 
     assert set(ALL_TEMP_FILES) == before and not list(tmp_path.glob(".anpr-*"))
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows shares open files without delete access")
+def test_locked_workbook_survives_replace_and_allows_later_retry(tmp_path: Path) -> None:
+    path = tmp_path / "locked.xlsx"
+    exporter = ExcelResultExporter(path, overwrite=True)
+    exporter.export_report([], lambda: ProcessingSummary("first"))
+    prior = path.read_bytes()
+    with path.open("rb"):
+        with pytest.raises(ExportError) as captured:
+            exporter.export_report([review_record()], lambda: ProcessingSummary("second"))
+        assert isinstance(captured.value.__cause__, PermissionError)
+        assert path.read_bytes() == prior
+        assert not list(tmp_path.glob(".anpr-*"))
+    exporter.export_report([review_record()], lambda: ProcessingSummary("second"))
+    assert path.read_bytes() != prior
+
+
 @pytest.mark.parametrize("operation", ["write", "replace"])
 def test_write_and_permission_errors_preserve_existing_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str

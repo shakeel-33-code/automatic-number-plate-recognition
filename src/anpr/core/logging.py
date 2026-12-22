@@ -2,6 +2,8 @@
 
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TextIO
 
@@ -41,3 +43,27 @@ def configure_logging(level: str = "INFO", *, stream: TextIO | None = None) -> N
     handler = logging.StreamHandler(stream)
     handler.setFormatter(JsonFormatter())
     logger.addHandler(handler)
+
+
+@contextmanager
+def scoped_logging(level: str, stream: TextIO) -> Iterator[None]:
+    """Route run logs to the supplied stream and restore the caller's logging state."""
+    logger = logging.getLogger("anpr")
+    prior_level, prior_propagation = logger.level, logger.propagate
+    previous = [
+        handler for handler in logger.handlers if isinstance(handler.formatter, JsonFormatter)
+    ]
+    for handler in previous:
+        logger.removeHandler(handler)
+    configure_logging(level, stream=stream)
+    try:
+        yield
+    finally:
+        for handler in logger.handlers[:]:
+            if isinstance(handler.formatter, JsonFormatter):
+                logger.removeHandler(handler)
+                handler.close()
+        for handler in previous:
+            logger.addHandler(handler)
+        logger.setLevel(prior_level)
+        logger.propagate = prior_propagation

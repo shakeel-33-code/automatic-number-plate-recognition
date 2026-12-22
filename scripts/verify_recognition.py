@@ -14,11 +14,11 @@ from time import perf_counter
 
 import cv2
 
-from anpr.bootstrap import build_detector as build_detector
-from anpr.bootstrap import build_preprocessor as build_preprocessor
 from anpr.application.models import ImageArray
 from anpr.application.plate_extraction import extract_plate
 from anpr.application.recognition import PlateRecognitionService, RecognitionOutcome
+from anpr.bootstrap import build_detector as build_detector
+from anpr.bootstrap import build_preprocessor as build_preprocessor
 from anpr.core.config import Settings
 from anpr.core.logging import configure_logging
 from anpr.domain.exceptions import ANPRError

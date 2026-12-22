@@ -8,7 +8,7 @@ from io import StringIO
 
 import pytest
 
-from anpr.core.logging import JsonFormatter, configure_logging
+from anpr.core.logging import JsonFormatter, configure_logging, scoped_logging
 
 
 @pytest.fixture
@@ -97,3 +97,17 @@ def test_configuration_preserves_unrelated_handlers(application_logger: logging.
 
     assert existing_handler in application_logger.handlers
     assert len(application_logger.handlers) == 2
+
+
+def test_run_scope_restores_prior_state(application_logger: logging.Logger) -> None:
+    original_stream = StringIO()
+    run_stream = StringIO()
+    configure_logging("WARNING", stream=original_stream)
+    prior_handlers = application_logger.handlers[:]
+    with scoped_logging("INFO", run_stream):
+        application_logger.info("Run message")
+    assert "Run message" in run_stream.getvalue()
+    assert application_logger.handlers == prior_handlers
+    assert application_logger.level == logging.WARNING
+    application_logger.warning("Original message")
+    assert "Original message" in original_stream.getvalue()

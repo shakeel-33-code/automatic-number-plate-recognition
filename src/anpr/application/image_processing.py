@@ -6,7 +6,10 @@ from time import perf_counter
 
 from anpr.application.interfaces import PlateDetector
 from anpr.application.models import Frame
-from anpr.application.registration_recognition import RegistrationOutcome, RegistrationRecognitionService
+from anpr.application.registration_recognition import (
+    RegistrationOutcome,
+    RegistrationRecognitionService,
+)
 from anpr.domain.models import Detection
 
 
@@ -28,7 +31,9 @@ class AnalyzedImage:
 class ImageProcessor:
     """Detect and recognize each plate in one caller-owned image."""
 
-    def __init__(self, detector: PlateDetector, recognition: RegistrationRecognitionService) -> None:
+    def __init__(
+        self, detector: PlateDetector, recognition: RegistrationRecognitionService
+    ) -> None:
         self._detector = detector
         self._recognition = recognition
 
@@ -37,7 +42,11 @@ class ImageProcessor:
         detections = self._detector.detect(frame.image)
         detection_ms = (perf_counter() - started) * 1000
         plates = tuple(
-            ImagePlate(detection, self._recognition.recognize(frame.image, detection.bounding_box), datetime.now(UTC))
+            ImagePlate(
+                detection,
+                self._recognition.recognize(frame.image, detection.bounding_box),
+                datetime.now(UTC),
+            )
             for detection in detections
         )
         return AnalyzedImage(frame, plates, detection_ms, (perf_counter() - started) * 1000)

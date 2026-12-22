@@ -2,8 +2,8 @@
 
 import json
 import logging
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,14 +15,19 @@ from pydantic import TypeAdapter
 
 from anpr.application.batch import CompletedSource, SourceProgress, SourceStatistics
 from anpr.application.exceptions import MediaProcessingError
+from anpr.application.image_processing import ImageProcessor
 from anpr.application.models import Frame
 from anpr.application.plate_extraction import extract_plate
 from anpr.application.reporting import ReportRecord
-from anpr.application.video_processing import AnalyzedFrame
-from anpr.bootstrap import ProcessingDependencies
+from anpr.application.video_processing import AnalyzedFrame, VideoProcessor
 from anpr.domain.models import Detection
-from anpr.infrastructure.media.annotation import annotate_image, annotate_video, overlay_row, write_png
-from anpr.infrastructure.media.opencv import VIDEO_SUFFIXES
+from anpr.infrastructure.media.annotation import (
+    annotate_image,
+    annotate_video,
+    overlay_row,
+    write_png,
+)
+from anpr.infrastructure.media.opencv import VIDEO_SUFFIXES, OpenCVFrameSource
 
 logger = logging.getLogger(__name__)
 _RECORD = TypeAdapter(ReportRecord)
@@ -31,10 +36,22 @@ _RECORD = TypeAdapter(ReportRecord)
 class LocalSourceProcessor:
     """Stage a completed source on disk before allowing its records into the workbook."""
 
-    def __init__(self, dependencies: ProcessingDependencies, run_directory: Path, total_sources: int,
-                 progress: Callable[[SourceProgress], None], *, annotate: bool, save_crops: bool,
-                 crop_padding: float) -> None:
-        self._dependencies = dependencies
+    def __init__(
+        self,
+        media: OpenCVFrameSource,
+        images: ImageProcessor,
+        videos: VideoProcessor,
+        run_directory: Path,
+        total_sources: int,
+        progress: Callable[[SourceProgress], None],
+        *,
+        annotate: bool,
+        save_crops: bool,
+        crop_padding: float,
+    ) -> None:
+        self._media = media
+        self._images = images
+        self._videos = videos
         self._run = run_directory.resolve()
         self._total = total_sources
         self._progress = progress
@@ -46,20 +63,28 @@ class LocalSourceProcessor:
     def open(self, path: Path, index: int) -> Iterator[CompletedSource]:
         stats = SourceStatistics(video=path.suffix.lower() in VIDEO_SUFFIXES)
         started = perf_counter()
-        with TemporaryDirectory(prefix=".source-", dir=self._run) as temporary:
-            stage = Path(temporary)
-            spool = stage / "records.jsonl"
+        with ExitStack() as resources:
+            stage = None
+            if stats.video or self._annotate or self._save_crops:
+                stage = Path(
+                    resources.enter_context(TemporaryDirectory(prefix=".source-", dir=self._run))
+                )
+            report_rows: Iterable[ReportRecord]
             try:
-                with spool.open("xb") as records:
-                    if stats.video:
+                if stats.video:
+                    assert stage is not None
+                    spool = stage / "records.jsonl"
+                    with spool.open("xb") as records:
                         self._video(path, index, stage, records, stats, started)
-                    else:
-                        self._image(path, stage, records, stats)
-                self._publish(stage, index, path, stats.video)
+                    report_rows = self._read(spool)
+                else:
+                    report_rows = self._image(path, stage, stats)
+                if stage is not None:
+                    self._publish(stage, index, path, stats.video)
             except cv2.error as exc:
                 raise MediaProcessingError("OpenCV failed during source processing") from exc
             stats.duration_seconds = perf_counter() - started
-            yield CompletedSource(self._read(spool), stats)
+            yield CompletedSource(report_rows, stats)
 
     @staticmethod
     def _record(stream: BinaryIO, record: ReportRecord, stats: SourceStatistics) -> None:
@@ -72,40 +97,76 @@ class LocalSourceProcessor:
             for line in source:
                 yield _RECORD.validate_json(line)
 
-    def _image(self, path: Path, stage: Path, records: BinaryIO, stats: SourceStatistics) -> None:
-        with self._dependencies.media.open(path) as frames:
+    def _image(
+        self, path: Path, stage: Path | None, stats: SourceStatistics
+    ) -> tuple[ReportRecord, ...]:
+        rows = []
+        with self._media.open(path) as frames:
             frame = next(frames)
-            analyzed = self._dependencies.images.process(frame)
+            analyzed = self._images.process(frame)
             stats.detection_calls = 1
             stats.detection_ms = analyzed.detection_ms
             stats.detections = len(analyzed.plates)
             for plate in analyzed.plates:
                 outcome = plate.outcome
                 stats.ocr_calls += 1 + (outcome.refinement is not None)
-                stats.ocr_ms += outcome.initial.ocr_ms + (outcome.refinement.ocr_ms if outcome.refinement else 0)
-                self._record(records, ReportRecord.from_image(frame.metadata, plate.detection, outcome.decision,
-                                                               plate.processed_at_utc), stats)
-            if self._annotate:
-                annotate_image(analyzed, stage / "annotated.png")
-            self._crops(stage, frame, [plate.detection for plate in analyzed.plates])
+                stats.ocr_ms += outcome.initial.ocr_ms + (
+                    outcome.refinement.ocr_ms if outcome.refinement else 0
+                )
+                row = ReportRecord.from_image(
+                    frame.metadata, plate.detection, outcome.decision, plate.processed_at_utc
+                )
+                rows.append(row)
+                stats.statuses[row.status] += 1
+            if stage is not None:
+                if self._annotate:
+                    annotate_image(analyzed, stage / "annotated.png")
+                self._crops(stage, frame, [plate.detection for plate in analyzed.plates])
+        return tuple(rows)
 
-    def _video(self, path: Path, index: int, stage: Path, records: BinaryIO,
-               stats: SourceStatistics, started: float) -> None:
+    def _video(
+        self,
+        path: Path,
+        index: int,
+        stage: Path,
+        records: BinaryIO,
+        stats: SourceStatistics,
+        started: float,
+    ) -> None:
         overlay_path = stage / "overlay.jsonl"
-        with self._dependencies.media.open(path) as frames, overlay_path.open("x", encoding="utf-8") as overlays:
-            for item in self._dependencies.videos.process(str(path.resolve()), frames):
+        overlay_context = (
+            overlay_path.open("x", encoding="utf-8") if self._annotate else nullcontext()
+        )
+        with (
+            overlay_context as overlays,
+            self._media.open(path) as frames,
+        ):
+            for item in self._videos.process(str(path.resolve()), frames):
                 if isinstance(item, AnalyzedFrame):
                     stats.detection_calls += 1
                     stats.detection_ms += item.detection_ms
                     stats.detections += len(item.plates)
                     stats.ocr_calls += item.ocr_calls
                     stats.ocr_ms += item.ocr_ms
-                    if self._annotate:
+                    if overlays is not None:
                         overlays.write(json.dumps(overlay_row(item), allow_nan=False) + "\n")
-                    self._crops(stage, item.frame, [plate.observation.detection for plate in item.plates])
-                    self._progress(SourceProgress(index, self._total, path.name, "frame",
-                        frames.stats.sampled_frames, frames.stats.decoded_frames, frames.stats.reported_frames,
-                        stats.detections, stats.ocr_calls, perf_counter() - started))
+                    self._crops(
+                        stage, item.frame, [plate.observation.detection for plate in item.plates]
+                    )
+                    self._progress(
+                        SourceProgress(
+                            index,
+                            self._total,
+                            path.name,
+                            "frame",
+                            frames.stats.sampled_frames,
+                            frames.stats.decoded_frames,
+                            frames.stats.reported_frames,
+                            stats.detections,
+                            stats.ocr_calls,
+                            perf_counter() - started,
+                        )
+                    )
                 else:
                     stats.tracks += 1
                     stats.observations_consolidated += item.observation_count - 1
@@ -117,6 +178,19 @@ class LocalSourceProcessor:
             stats.decoded_frames = frames.stats.decoded_frames
             stats.sampled_frames = frames.stats.sampled_frames
             stats.decode_end = frames.stats.end.value
+            stats.source_fps = frames.stats.source_fps
+            stats.decoded_duration_seconds = frames.stats.decoded_duration_seconds
+            if stats.decode_end == "ended_before_reported_count":
+                logger.warning(
+                    "Decoder ended before the advisory frame count",
+                    extra={
+                        "context": {
+                            "source": path.name,
+                            "decoded_frames": stats.decoded_frames,
+                            "reported_frames": frames.stats.reported_frames,
+                        }
+                    },
+                )
         if self._annotate:
             count = annotate_video(path, stage / "annotated.mp4", overlay_path)
             if count != stats.decoded_frames:
@@ -139,21 +213,28 @@ class LocalSourceProcessor:
         suffix = ".mp4" if video else ".png"
         annotation = stage / f"annotated{suffix}"
         if annotation.exists():
-            pairs.append((annotation, self._run / "annotated" / ("videos" if video else "images") / f"{stem}{suffix}"))
+            pairs.append(
+                (
+                    annotation,
+                    self._run / "annotated" / ("videos" if video else "images") / f"{stem}{suffix}",
+                )
+            )
         crops = stage / "plate_crops"
         if crops.exists():
             pairs.append((crops, self._run / "plate_crops" / stem))
         published = []
         try:
             for original, target in pairs:
-                if not original.resolve().is_relative_to(self._run) or not target.resolve().is_relative_to(self._run):
+                if not original.resolve().is_relative_to(
+                    self._run
+                ) or not target.resolve().is_relative_to(self._run):
                     raise MediaProcessingError("Artifact path is outside its run directory")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if target.exists():
                     raise FileExistsError(target)
                 original.rename(target)
                 published.append((original, target))
-        except OSError:
+        except (OSError, MediaProcessingError, KeyboardInterrupt):
             for original, target in reversed(published):
                 try:
                     target.rename(original)

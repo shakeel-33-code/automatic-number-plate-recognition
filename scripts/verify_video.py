@@ -20,6 +20,7 @@ from anpr.application.consensus import ConsensusPolicy, ConsensusStrategy
 from anpr.application.exceptions import MediaProcessingError
 from anpr.application.tracking import TrackingPolicy
 from anpr.application.video_processing import AnalyzedFrame, VideoProcessor
+from anpr.bootstrap import build_detector, build_registration_service, build_video_processor
 from anpr.core.config import Settings
 from anpr.core.logging import configure_logging
 from anpr.domain.exceptions import ANPRError
@@ -27,7 +28,6 @@ from anpr.infrastructure.media.annotation import annotate_video as annotate_vide
 from anpr.infrastructure.media.annotation import overlay_row as _overlay_row
 from anpr.infrastructure.media.opencv import VIDEO_SUFFIXES, OpenCVFrameSource
 from anpr.infrastructure.recognition.factory import build_recognizer
-from anpr.bootstrap import build_detector, build_registration_service, build_video_processor
 
 logger = logging.getLogger(__name__)
 
@@ -186,7 +186,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             settings.tracking_max_gap_source_frames,
             settings.tracking_max_active_tracks,
         )
-        processor = build_video_processor(settings, detector, build_registration_service(settings, reader))
+        processor = build_video_processor(
+            settings, detector, build_registration_service(settings, reader)
+        )
         root = settings.output_dir / "video_verification"
         root.mkdir(parents=True, exist_ok=True)
         output = Path(mkdtemp(prefix="run_", dir=root))

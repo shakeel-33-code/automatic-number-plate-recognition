@@ -37,9 +37,10 @@ input/
 inputs/
 data/
 recordings/
-media/
+/media/
 output/
 outputs/
+run_*/
 recognition_verification/
 runs/
 logs/

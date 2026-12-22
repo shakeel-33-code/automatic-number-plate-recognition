@@ -13,7 +13,11 @@ from tempfile import mkdtemp
 from time import perf_counter
 
 from anpr.application.exceptions import ModelInitializationError
+from anpr.application.image_processing import ImageProcessor
+from anpr.application.models import Frame
 from anpr.application.registration_decision import DecisionStatus
+from anpr.bootstrap import build_detector
+from anpr.bootstrap import build_registration_service as build_registration_service
 from anpr.core.config import Settings
 from anpr.core.logging import configure_logging
 from anpr.domain.exceptions import ANPRError
@@ -21,10 +25,6 @@ from anpr.domain.models import FrameMetadata
 from anpr.infrastructure.recognition.factory import build_recognizer
 from scripts.evaluation_media import MAX_BYTES, MAX_PIXELS
 from scripts.verify_detection import read_image
-from anpr.bootstrap import build_detector
-from anpr.bootstrap import build_registration_service as build_registration_service
-from anpr.application.image_processing import ImageProcessor
-from anpr.application.models import Frame
 
 logger = logging.getLogger(__name__)
 

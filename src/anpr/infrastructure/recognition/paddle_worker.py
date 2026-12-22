@@ -7,10 +7,12 @@ import sys
 import traceback
 from dataclasses import asdict
 from pathlib import Path
+from time import perf_counter
 from typing import TextIO
 
 import numpy as np
 
+from anpr.application.exceptions import ModelInitializationError, RecognitionError
 from anpr.application.models import validate_plate_image
 from anpr.infrastructure.recognition.paddleocr import PaddleOCRPlateRecognizer
 
@@ -23,22 +25,35 @@ def _send(stream: TextIO, message: dict[str, object]) -> None:
 def _serve(protocol: TextIO, model: Path, device: str) -> int:
     try:
         reader = PaddleOCRPlateRecognizer(model, device=device)
-    except Exception:
+    except ModelInitializationError:
         traceback.print_exc(file=sys.stderr)
         _send(protocol, {"status": "error"})
         return 1
     _send(protocol, {"status": "ready"})
     for line in sys.stdin:
+        request = json.loads(line)
+        request_id = request["request_id"]
+        shape = request["shape"]
+        image = np.frombuffer(
+            base64.b64decode(request["pixels"], validate=True), dtype=np.uint8
+        ).reshape(shape)
+        validate_plate_image(image)
+        started = perf_counter()
         try:
-            request = json.loads(line)
-            shape = request["shape"]
-            image = np.frombuffer(base64.b64decode(request["pixels"], validate=True), dtype=np.uint8).reshape(shape)
-            validate_plate_image(image)
             result = reader.recognize(image)
-            _send(protocol, {"status": "ok", "result": asdict(result) if result is not None else None})
-        except Exception:
-            traceback.print_exc(file=sys.stderr)
-            _send(protocol, {"status": "error"})
+        except RecognitionError as exc:
+            print(f"OCR request {request_id} failed ({type(exc).__name__})", file=sys.stderr)
+            _send(protocol, {"status": "error", "request_id": request_id})
+            continue
+        _send(
+            protocol,
+            {
+                "status": "ok",
+                "request_id": request_id,
+                "result": asdict(result) if result is not None else None,
+                "recognition_ms": (perf_counter() - started) * 1000,
+            },
+        )
     return 0
 
 

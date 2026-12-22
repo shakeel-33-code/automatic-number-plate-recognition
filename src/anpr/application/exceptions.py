@@ -19,6 +19,10 @@ class RecognitionError(ANPRError):
     """An operational failure occurred during character recognition."""
 
 
+class RecognitionUnavailableError(RecognitionError):
+    """The configured recognizer cannot safely process any more requests in this run."""
+
+
 class MediaProcessingError(ANPRError):
     """Reading, decoding, or preprocessing media failed."""
 

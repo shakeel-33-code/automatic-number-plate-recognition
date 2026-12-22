@@ -17,11 +17,12 @@ from anpr.core.logging import configure_logging
 from anpr.domain.exceptions import ANPRError
 from anpr.domain.models import Detection
 from anpr.infrastructure.detection.yolo import YOLOPlateDetector
-from anpr.infrastructure.media.annotation import write_png as _write_png
+from anpr.infrastructure.media.annotation import write_png
 from anpr.infrastructure.media.opencv import IMAGE_SUFFIXES as IMAGE_SUFFIXES
 from anpr.infrastructure.media.opencv import read_image as read_image
 
 logger = logging.getLogger("anpr.verification")
+_write_png = write_png
 
 
 def annotate_image(image: ImageArray, detections: Sequence[Detection]) -> ImageArray:
