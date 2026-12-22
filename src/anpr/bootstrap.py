@@ -4,6 +4,7 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 
@@ -159,9 +160,20 @@ def _compose(
 ) -> ProcessingDependencies:
     ocr_ms = (perf_counter() - started) * 1000
     recognition = build_registration_service(settings, reader)
+    detection_retry = (
+        partial(
+            detector.detect_at_scale,
+            image_size=settings.image_detection_retry_size,
+            confidence_threshold=max(
+                settings.detection_confidence, settings.image_detection_retry_confidence
+            ),
+        )
+        if 0 < settings.image_detection_retry_size < settings.input_image_size
+        else None
+    )
     return ProcessingDependencies(
         OpenCVFrameSource(settings.frame_sampling_interval),
-        ImageProcessor(detector, recognition),
+        ImageProcessor(detector, recognition, detection_retry=detection_retry),
         build_video_processor(settings, detector, recognition),
         ExcelResultExporter(
             run_directory / settings.excel_filename, overwrite=settings.excel_overwrite

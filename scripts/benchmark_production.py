@@ -67,13 +67,15 @@ def profile(output: Path, arguments: list[str]) -> int:
         ]
         return analyzed
 
-    def measure_conversion(self: YOLOPlateDetector, result: Any, width: int, height: int) -> Any:
+    def measure_conversion(
+        self: YOLOPlateDetector, result: Any, width: int, height: int, confidence_threshold: float
+    ) -> Any:
         # Ultralytics records synchronized CUDA wall times for each predictor stage.
         for key in ("preprocess", "inference", "postprocess"):
             speed = result.speed.get(key)
             if isinstance(speed, (int, float)) and speed >= 0:
                 values[f"yolo_{key}"].append(float(speed))
-        return convert(self, result, width, height)
+        return convert(self, result, width, height, confidence_threshold)
 
     def measure_recognition(self: RegistrationRecognitionService, *args: Any) -> Any:
         outcome = recognize(self, *args)
@@ -99,7 +101,7 @@ def profile(output: Path, arguments: list[str]) -> int:
     setattr(IsolatedPaddleRecognizer, "_result", measure_worker)  # noqa: B010
     setattr(ImageProcessor, "process", capture_image)  # noqa: B010
     for owner, method, label in (
-        (YOLOPlateDetector, "detect", "detector_call"),
+        (YOLOPlateDetector, "detect_at_scale", "detector_call"),
         (RegistrationRecognitionService, "recognize", "recognition_total"),
         (OpenCVFrames, "__next__", "decode_to_next_sample"),
         (OpenCVPlatePreprocessor, "preprocess", "ocr_image_preprocessing"),

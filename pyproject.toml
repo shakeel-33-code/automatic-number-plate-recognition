@@ -17,6 +17,7 @@ dependencies = [
     "psutil>=7.2.2,<8",
     "typer>=0.16,<1",
     "rich>=13.9,<16",
+    "streamlit>=1.69,<2",
 ]
 
 [project.scripts]

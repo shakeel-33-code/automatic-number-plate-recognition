@@ -108,6 +108,10 @@ def test_cli_mixed_batch_and_output_reconciliation(
     assert summary["statistics"]["expected_recognitions"] == 3
     assert summary["statistics"]["expected_review"] == 3
     assert summary["statistics"]["expected_accepted"] == 0
+    assert len(summary["recognitions"]) == 3
+    assert all(item["registration"] == "MH12AB1234" for item in summary["recognitions"])
+    assert all(item["status"] == "review_required" for item in summary["recognitions"])
+    assert not list(run.glob(".recognitions.jsonl"))
     assert summary["configuration"]["frame_sampling_interval"] == 2
     assert [
         item["first_recognition_serial"] for item in summary["sources"] if item["statuses"]
@@ -121,6 +125,14 @@ def test_cli_mixed_batch_and_output_reconciliation(
         recognition = list(workbook["Recognitions"].values)
         review = list(workbook["Manual Review"].values)
         assert len(recognition) == len(review) == 4
+        for record, row in zip(summary["recognitions"], recognition[1:], strict=True):
+            assert record["serial_number"] == row[0]
+            assert record["registration"] == row[1]
+            assert record["status"] == row[2]
+            assert record["detection_confidence"] == row[3]
+            assert record["ocr_confidence"] == row[4]
+            assert record["metadata"]["source_filename"] == row[5]
+            assert record["source_id"] == row[-1]
         assert recognition[0][-1] == review[0][-1] == "Source ID"
         id_by_source = {
             item["source_id"]
@@ -138,6 +150,9 @@ def test_cli_mixed_batch_and_output_reconciliation(
     assert second.exit_code == 0
     assert len(list(output.iterdir())) == 2
     assert len(initializations) == 2
+    blank_run = Path(second.output.strip().splitlines()[-1])
+    blank_summary = json.loads((blank_run / "summary.json").read_text(encoding="utf-8"))
+    assert blank_summary["recognitions"] == []
 
 
 @pytest.mark.parametrize(
@@ -249,6 +264,7 @@ def test_interrupt_creates_run_status(tmp_path: Path, monkeypatch: pytest.Monkey
     run = next((tmp_path / "output").iterdir())
     summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
     assert summary["status"] == "interrupted"
+    assert summary["recognitions"] == []
     assert summary["selected_inputs"] == 1
     assert summary["attempted_inputs"] == 0
     assert summary["skipped_inputs"] == [str(source.resolve())]

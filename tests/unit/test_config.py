@@ -22,6 +22,8 @@ def test_default_configuration() -> None:
     assert settings.model_path == Path("models/anpr_model.pt")
     assert settings.inference_device == "auto"
     assert settings.input_image_size == 640
+    assert settings.image_detection_retry_size == 192
+    assert settings.image_detection_retry_confidence == 0.50
     assert settings.detection_confidence == 0.25
     assert settings.detection_iou_threshold == 0.45
     assert settings.ocr_provider == "paddleocr"
@@ -100,6 +102,8 @@ def test_dotenv_and_environment_precedence(monkeypatch: pytest.MonkeyPatch, tmp_
         ("ANPR_DETECTION_IOU_THRESHOLD", "-0.1"),
         ("ANPR_OCR_CONFIDENCE", "nan"),
         ("ANPR_INPUT_IMAGE_SIZE", "641"),
+        ("ANPR_IMAGE_DETECTION_RETRY_SIZE", "193"),
+        ("ANPR_IMAGE_DETECTION_RETRY_CONFIDENCE", "1.1"),
         ("ANPR_INPUT_IMAGE_SIZE", "0"),
         ("ANPR_FRAME_SAMPLING_INTERVAL", "0"),
         ("ANPR_PLATE_CROP_PADDING", "1.5"),

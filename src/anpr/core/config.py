@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     detection_confidence: Confidence = 0.25
     detection_iou_threshold: Confidence = 0.45
     input_image_size: Annotated[int, Field(ge=32, multiple_of=32)] = 640
+    # One smaller-scale still-image retry for close-up plates. Zero disables it.
+    image_detection_retry_size: Annotated[int, Field(ge=0, multiple_of=32)] = 192
+    image_detection_retry_confidence: Confidence = 0.50
 
     ocr_confidence: Confidence = 0.50
     ocr_provider: Literal["easyocr", "easyocr_crop", "paddleocr"] = "paddleocr"

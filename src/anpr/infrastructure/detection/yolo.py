@@ -124,18 +124,38 @@ class YOLOPlateDetector:
 
     def detect(self, image: ImageArray) -> list[Detection]:
         """Detect plates in one caller-owned BGR frame without modifying its pixels."""
+        return self.detect_at_scale(
+            image,
+            image_size=self._image_size,
+            confidence_threshold=self._confidence_threshold,
+        )
+
+    def detect_at_scale(
+        self, image: ImageArray, *, image_size: int, confidence_threshold: float
+    ) -> list[Detection]:
+        """Reuse the same model at an explicit size and confidence on original pixels."""
+        if type(image_size) is not int or image_size < 32 or image_size % 32:
+            raise DetectionError("Inference image size must be a positive multiple of 32")
+        if isinstance(confidence_threshold, bool) or not 0.0 <= confidence_threshold <= 1.0:
+            raise DetectionError("Detection confidence must be between 0 and 1")
         started = perf_counter()
         validate_bgr_image(image)
         height, width = image.shape[:2]
-        context: dict[str, object] = {"device": self.device, "width": width, "height": height}
+        context: dict[str, object] = {
+            "device": self.device,
+            "width": width,
+            "height": height,
+            "inference_size": image_size,
+            "confidence_threshold": confidence_threshold,
+        }
         try:
             with torch.inference_mode():
                 results = self._model.predict(
                     source=image,
                     stream=False,
-                    conf=self._confidence_threshold,
+                    conf=confidence_threshold,
                     iou=self._iou_threshold,
-                    imgsz=self._image_size,
+                    imgsz=image_size,
                     device=self._device,
                     classes=[0],
                     batch=1,
@@ -152,7 +172,9 @@ class YOLOPlateDetector:
                 if len(results) != 1:
                     raise DetectionError("Expected one prediction result for the supplied frame")
                 result = results[0]
-                detections, rejected = self._convert_predictions(result, width, height)
+                detections, rejected = self._convert_predictions(
+                    result, width, height, confidence_threshold
+                )
         except DetectionError:
             logger.exception("Invalid plate detection output", extra={"context": context})
             raise
@@ -179,7 +201,7 @@ class YOLOPlateDetector:
         return detections
 
     def _convert_predictions(
-        self, result: Results, width: int, height: int
+        self, result: Results, width: int, height: int, confidence_threshold: float
     ) -> tuple[list[Detection], int]:
         if result.orig_shape != (height, width) or result.boxes is None:
             raise DetectionError("Detection output is missing original-frame bounding boxes")
@@ -195,18 +217,20 @@ class YOLOPlateDetector:
         rows = cast(list[list[float]], data.detach().cpu().tolist())
         detections: list[Detection] = []
         for row in rows:
-            detection = self._convert_box(row, width, height)
+            detection = self._convert_box(row, width, height, confidence_threshold)
             if detection is not None:
                 detections.append(detection)
         return detections, len(rows) - len(detections)
 
-    def _convert_box(self, row: list[float], width: int, height: int) -> Detection | None:
+    def _convert_box(
+        self, row: list[float], width: int, height: int, confidence_threshold: float
+    ) -> Detection | None:
         x1, y1, x2, y2, confidence, class_id = row
         if (
             not all(math.isfinite(value) for value in row)
             or x2 <= x1
             or y2 <= y1
-            or not self._confidence_threshold <= confidence <= 1.0
+            or not confidence_threshold <= confidence <= 1.0
             or class_id != 0.0
         ):
             return None

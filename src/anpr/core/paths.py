@@ -22,3 +22,8 @@ def source_identifier(path: Path) -> str:
     """Derive a stable identifier from a resolved local path without storing it in Excel."""
     canonical = normcase(str(path.resolve()))
     return "src-" + sha256(canonical.encode("utf-8", errors="surrogatepass")).hexdigest()[:24]
+
+
+def source_artifact_stem(index: int, path: Path) -> str:
+    """Use the same run-local source ordinal for all optional visual artifacts."""
+    return f"{index:05d}_{path.stem[:48]}"

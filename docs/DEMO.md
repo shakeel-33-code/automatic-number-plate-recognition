@@ -14,6 +14,34 @@ $demoOutput = Join-Path output ('demo-' + [guid]::NewGuid().ToString('N'))
 
 The configuration should show a 640-pixel detector, detection confidence 0.25, NMS IoU 0.45, and CPU PaddleOCR unless the local environment overrides them. An unavailable GPU is a warning with `auto`.
 
+## Web demonstration
+
+Run the local browser workspace from the repository root.
+
+```powershell
+uv run --locked streamlit run src/anpr/web/app.py
+```
+
+1. Open [http://127.0.0.1:8501](http://127.0.0.1:8501) and upload `Dataset/images/AN1.jpg`.
+2. Expand **Advanced settings**, enable plate crops and select **Process Vehicles**. Inspect the candidate, review reason and two image previews.
+3. Download the Excel report and open the three existing worksheets. Download the JSON summary for source and timing details.
+4. Reset the session. Upload `Dataset/videos/repeat_test.mp4`, choose a frame interval of 5, process it and load the annotated browser preview.
+5. To demonstrate a batch, upload multiple images or a ZIP of authorized images together with a corrupt image fixture. Check the input issue and the workbook for the completed sources.
+
+Reset between scenarios to release the prior session's artifacts. Download the reports you intend to retain before resetting.
+
+The verified browser runs produced the following results with the supplied media and approved configuration.
+
+| Input | Completed sources | Detections | Review records |
+| --- | ---: | ---: | ---: |
+| One vehicle photo | 1 | 1 | 1 |
+| ZIP of two photos, one standalone photo and one corrupt image | 3 | 3 | 3 |
+| Controlled recording, interval 5 | 1 | 10 | 1 |
+| Blank image | 1 | 0 | 0 |
+| One photo, controlled recording and a corrupt image | 2 | 11 | 2 |
+
+The controlled recording decoded 200 frames, sampled 40 and produced a browser-playable eight-second WebM preview. The mixed ZIP batch reported one failed source while publishing its successful records. The downloaded reports reconcile with the JSON recognition array by serial number and source ID. Recognition candidates remain subject to operator review.
+
 To repeat the non-editable installation check in a separate PowerShell session, use a new project environment and launch its Python directly.
 
 ```powershell

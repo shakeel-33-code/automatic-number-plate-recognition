@@ -17,6 +17,7 @@ from anpr.bootstrap import bootstrap
 from anpr.core.config import Settings
 from anpr.core.logging import scoped_logging
 from anpr.domain.exceptions import ANPRError
+from anpr.infrastructure.exporting.json_records import JsonRecordingExporter
 from anpr.infrastructure.local_source import LocalSourceProcessor
 from anpr.infrastructure.media.discovery import DiscoveredInputs
 
@@ -31,12 +32,25 @@ class RunResult:
     summary: dict[str, Any]
 
 
-def _write_summary(path: Path, value: dict[str, Any]) -> None:
+def _write_summary(path: Path, value: dict[str, Any], records: Path | None = None) -> None:
+    """Publish summary and recognition array atomically without retaining report rows in RAM."""
     descriptor, name = mkstemp(prefix=".summary-", suffix=".json", dir=path.parent)
     temporary = Path(name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, indent=2, default=str, ensure_ascii=False, allow_nan=False)
+            encoded = json.dumps(value, indent=2, default=str, ensure_ascii=False, allow_nan=False)
+            stream.write(encoded[:-1].rstrip())
+            if value:
+                stream.write(",")
+            stream.write('\n  "recognitions": [')
+            if records is not None:
+                with records.open(encoding="utf-8") as recognition_stream:
+                    for index, line in enumerate(recognition_stream):
+                        if index:
+                            stream.write(",")
+                        stream.write("\n    ")
+                        stream.write(line.rstrip("\r\n"))
+            stream.write("\n  ]\n}\n")
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -55,6 +69,7 @@ def execute_run(
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     directory = Path(mkdtemp(prefix=f"run_{stamp}_", dir=settings.output_dir)).resolve()
     (directory / "logs").mkdir()
+    recognition_spool = directory / ".recognitions.jsonl"
     started_at = datetime.now(UTC)
     started = perf_counter()
     batch: BatchProcessor | None = None
@@ -109,7 +124,10 @@ def execute_run(
                     settings.frame_sampling_interval,
                 )
                 batch = BatchProcessor(
-                    source_processor.open, dependencies.exporter, metadata, progress
+                    source_processor.open,
+                    JsonRecordingExporter(dependencies.exporter, recognition_spool),
+                    metadata,
+                    progress,
                 )
                 batch.failures.extend(discovered.failures)
                 statistics = batch.process(discovered.paths)
@@ -202,5 +220,10 @@ def execute_run(
         "sources": source_summaries,
         "artifacts": artifacts,
     }
-    _write_summary(directory / "summary.json", summary)
+    try:
+        _write_summary(
+            directory / "summary.json", summary, recognition_spool if workbook_published else None
+        )
+    finally:
+        recognition_spool.unlink(missing_ok=True)
     return RunResult(directory, status, code, summary)

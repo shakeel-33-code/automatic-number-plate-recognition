@@ -20,7 +20,7 @@ from anpr.application.models import Frame
 from anpr.application.plate_extraction import extract_plate
 from anpr.application.reporting import ReportRecord
 from anpr.application.video_processing import AnalyzedFrame, VideoProcessor
-from anpr.core.paths import source_identifier
+from anpr.core.paths import source_artifact_stem, source_identifier
 from anpr.domain.models import Detection
 from anpr.infrastructure.media.annotation import (
     annotate_image,
@@ -108,7 +108,7 @@ class LocalSourceProcessor:
         with self._media.open(path) as frames:
             frame = next(frames)
             analyzed = self._images.process(frame)
-            stats.detection_calls = 1
+            stats.detection_calls = analyzed.detection_calls
             stats.detection_ms = analyzed.detection_ms
             stats.detections = len(analyzed.plates)
             for plate in analyzed.plates:
@@ -220,7 +220,7 @@ class LocalSourceProcessor:
 
     def _publish(self, stage: Path, index: int, source: Path, video: bool) -> None:
         # Use a source ordinal in every artifact name, including when basenames repeat.
-        stem = f"{index:05d}_{source.stem[:48]}"
+        stem = source_artifact_stem(index, source)
         pairs: list[tuple[Path, Path]] = []
         suffix = ".mp4" if video else ".png"
         annotation = stage / f"annotated{suffix}"

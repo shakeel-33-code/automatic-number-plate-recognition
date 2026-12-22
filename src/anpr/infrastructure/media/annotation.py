@@ -140,6 +140,8 @@ def write_png(path: Path, image: ImageArray) -> None:
 def annotate_image(analysis: AnalyzedImage, destination: Path) -> None:
     """Draw original-frame boxes and observed registration dispositions on a private copy."""
     image = analysis.frame.image.copy()
+    if not analysis.plates:
+        _draw_label(image, "No plate detected", 8, 20, 0.52)
     for plate in analysis.plates:
         box = plate.detection.bounding_box
         decision = plate.outcome.decision

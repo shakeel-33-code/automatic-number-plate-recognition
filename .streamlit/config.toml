@@ -1,0 +1,21 @@
+[server]
+address = "127.0.0.1"
+maxUploadSize = 100
+disconnectedSessionTTL = 120
+enableXsrfProtection = true
+enableStaticServing = false
+
+[browser]
+gatherUsageStats = false
+
+[client]
+showErrorDetails = "none"
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#244B78"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6FA"
+textColor = "#172B45"
+font = "sans serif"

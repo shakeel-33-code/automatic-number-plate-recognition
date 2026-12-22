@@ -162,6 +162,20 @@ def test_model_is_loaded_once_and_reused(
     assert stub_model.device == torch.device("cpu")
 
 
+def test_alternate_scale_uses_the_same_model_and_its_own_threshold(
+    checkpoint: Path, stub_model: StubModel, image: ImageArray
+) -> None:
+    detector = make_detector(checkpoint)
+    stub_model.rows = torch.tensor([[1.0, 2.0, 9.0, 7.0, 0.75, 0.0]])
+    assert detector.detect_at_scale(image, image_size=192, confidence_threshold=0.8) == []
+    assert stub_model.options["imgsz"] == 192
+    assert stub_model.options["conf"] == 0.8
+    assert detector.detect(image) == [Detection(BoundingBox(1, 2, 9, 7), 0.75)]
+    assert stub_model.options.get("imgsz") == 640
+    assert stub_model.options.get("conf") == 0.5
+    assert stub_model.predict_calls == 2
+
+
 def test_single_detection_and_inference_options(
     checkpoint: Path, stub_model: StubModel, image: ImageArray
 ) -> None:

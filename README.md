@@ -1,6 +1,6 @@
 # Automatic Number Plate Recognition
 
-ANPR turns vehicle photos and recorded video into an Excel report for human review. It runs locally on Windows, identifies possible registration numbers, and groups repeat sightings in a recording when the evidence supports a match.
+ANPR turns vehicle photos and recorded video into an Excel report for human review. It runs locally on Windows, identifies possible registration numbers, and groups repeat sightings in a recording when the evidence supports a match. Operators can use the local web workspace or the CLI.
 
 [Try the demo](docs/DEMO.md) · [Set up the application](#setup) · [Explore the architecture](ARCHITECTURE.md)
 
@@ -8,7 +8,7 @@ ANPR turns vehicle photos and recorded video into an Excel report for human revi
 
 ```mermaid
 flowchart LR
-    input(["Local media<br/>Photos or video"])
+    input(["Local media<br/>Photos, video or ZIP"])
     detect["Find plates<br/>In photos or frames"]
     read["Read plates<br/>Crop and read text"]
     group["Prepare records<br/>Check format<br/>Group video sightings"]
@@ -89,6 +89,20 @@ uv run --locked anpr config --json
 
 ## Run the application
 
+### Web workspace
+
+From the repository root, launch the Streamlit interface after completing [setup](#setup).
+
+```powershell
+uv run --locked streamlit run src/anpr/web/app.py
+```
+
+Open [http://127.0.0.1:8501](http://127.0.0.1:8501). Upload images, recordings, or ZIP archives containing images. Select **Process Vehicles** to see progress. Completed runs show the Excel, JSON, and combined annotation ZIP downloads at the top of the results. Use the paginated **Annotated images** gallery, **Inspect source media** for an original/annotated comparison, or **Recognition records** for searchable candidates. Expand **Advanced settings** to change the video frame interval, enable plate crops, or disable annotation. Automatic acceptance is disabled in the web workspace.
+
+The web interface runs one processing job at a time in the server, with separate temporary storage for each session. Reset the session to remove its local uploads and results. Download reports before resetting or starting another run.
+
+### CLI
+
 ```powershell
 uv run --locked anpr --help
 uv run --locked anpr process --input Dataset/images/AN1.jpg
@@ -107,6 +121,7 @@ Explicit CLI arguments take priority over environment variables, `.env`, and val
 | Setting | Approved default |
 | --- | --- |
 | Detector size, confidence, NMS IoU | 640 px, 0.25, 0.45 |
+| Still-image detection retry | 192 px, minimum confidence 0.50, only when the primary pass has no detections |
 | Detector device, OCR provider and device | `auto`, `paddleocr`, CPU |
 | Automatic acceptance, corroboration threshold | Disabled, 0.95 |
 | Initial crop padding and alternate crop padding | 5% per side, retry 8% horizontal and 3% vertical |
@@ -114,13 +129,17 @@ Explicit CLI arguments take priority over environment variables, `.env`, and val
 | Worker startup and request deadlines | 60 seconds and 30 seconds |
 | Report | `output/run_<timestamp>_<id>/recognitions.xlsx` |
 
+The web interface has additional environment-only limits. Defaults are 100 MiB per upload, 200 MiB per selected batch, 1,000 media files, 300 MiB of staged media, and 64 MiB per downloadable artifact. Override them with `ANPR_WEB_UPLOAD_MIB`, `ANPR_WEB_BATCH_MIB`, `ANPR_WEB_MAX_FILES`, `ANPR_WEB_ARCHIVE_MIB` and `ANPR_WEB_DOWNLOAD_MIB`. ZIP entries are checked for unsafe paths, special files, nested archives, encryption, excessive expansion and unsupported formats. The configurable archive compression ratio, decoded image pixel limit and preview size use `ANPR_WEB_ARCHIVE_RATIO` (150), `ANPR_WEB_IMAGE_PIXELS` (40 million) and `ANPR_WEB_PREVIEW_MIB` (12). The CLI supports larger local media and reports.
+
 The application loads one detector and one recognizer per run. A worker protocol failure quarantines the provider and closes the owned processes. Completed source rows are retained when the workbook can still be finalized.
 
 ## Outputs and troubleshooting
 
-Match **Source ID** in Excel to `summary.json` to distinguish files with the same name. The JSON also records decoded and reported frame counts, failed and skipped inputs, and artifact locations. Worksheet serial ranges appear after successful workbook publication.
+Match **Source ID** in Excel to `summary.json` to distinguish files with the same name. The JSON includes an ordered `recognitions` array with the registration candidate (`registration`), raw OCR text, confidences, decision, source metadata, and serial number matching the workbook. It also records decoded and reported frame counts, failed and skipped inputs, and artifact locations. Worksheet serial ranges appear after successful workbook publication.
 
-`--annotate` and `--save-crops` create private media. Logs live in the run's `logs/` directory. A successful run with zero detections still writes a workbook with headers and a summary.
+`--annotate` and `--save-crops` create private media. Logs live in the run's `logs/` directory. A successful run with zero detections writes a workbook with headers, a JSON report containing an empty recognition array, and an explicit no-detection annotation when enabled.
+
+The detector retries a still image once at the smaller configured size if the primary pass finds no plate. Large close-up plates can exceed the scale on which the detector performs best. Set `ANPR_IMAGE_DETECTION_RETRY_SIZE=0` to disable the retry or configure the size and confidence with `ANPR_IMAGE_DETECTION_RETRY_SIZE` and `ANPR_IMAGE_DETECTION_RETRY_CONFIDENCE`. OCR always uses the original-resolution crop.
 
 | Symptom | Check |
 | --- | --- |
@@ -138,30 +157,32 @@ Native exit codes are `0` success, `1` run failure, `2` invalid input or configu
 | Location | Responsibility |
 | --- | --- |
 | `src/anpr/cli.py`, `run.py`, `bootstrap.py`, `doctor.py` | Entry points, run lifecycle, dependency composition, and readiness |
+| `src/anpr/web/`, `.streamlit/` | Web presentation, upload validation, session workspaces, workbook previews and local interface settings |
 | `src/anpr/domain/`, `application/` | Domain rules, provider protocols, orchestration, and reporting contracts |
 | `src/anpr/infrastructure/`, `core/` | OpenCV, model and Excel adapters, configuration, paths, and logging |
 | `requirements/`, `uv.lock` | Isolated PaddleOCR and main environment locks |
 | `scripts/`, `tests/`, `docs/` | Evaluation and benchmarks, tests, demonstration, and technical walkthrough |
 
-The stack uses Ultralytics/PyTorch, PaddleOCR or EasyOCR, NumPy/OpenCV, OpenPyXL, Pydantic, Typer/Rich, and uv. See [Architecture](ARCHITECTURE.md) and the [technical walkthrough](docs/TECHNICAL_WALKTHROUGH.md).
+The stack uses Ultralytics/PyTorch, PaddleOCR or EasyOCR, NumPy/OpenCV, OpenPyXL, Pydantic, Typer/Rich, Streamlit, and uv. See [Architecture](ARCHITECTURE.md) and the [technical walkthrough](docs/TECHNICAL_WALKTHROUGH.md).
 
 ```powershell
 uv lock --check
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy
-uv run --locked pytest --cov=anpr --cov-report=term
+uv run --locked python -m pytest --cov=anpr --cov-report=term
 ```
 
 For the model smoke tests, set `ANPR_RUN_MODEL_SMOKE=1`, `ANPR_RUN_OCR_SMOKE=1`, and `ANPR_TEST_IMAGE` to the absolute path to `Dataset/images/AN1.jpg`. Provision EasyOCR weights for its smoke test. The demo exercises the isolated PaddleOCR worker.
 
-The corrective review passed 392 tests with 89% branch-inclusive coverage, including the enabled YOLO and EasyOCR smoke tests.
+The close-up detection and JSON reporting verification passed 419 tests with 88% branch-inclusive coverage, including the enabled YOLO and EasyOCR smoke tests. Chrome browser verification used the actual detector on CUDA and the isolated PaddleOCR CPU provider. Downloaded workbooks matched the published backend files byte for byte, and recognition records reconciled with the JSON reports.
 
 ### Measured scope
 
 | Evaluation | Observed result |
 | --- | --- |
 | Live development images, 599 labelled photos | 560 true positives, 19 false positives, 39 misses, 95.08% detection F1 at IoU ≥ 0.50. 276 exact observed registrations (46.08%). |
+| Still-image retry experiment | Re-evaluating 35 empty primary predictions from the cached 599-image baseline at 192 px and confidence 0.50 recovered 23 true positives with two additional false positives. Combined detection F1 was 96.92% at IoU ≥ 0.50. This comparison uses cached primary predictions. |
 | Continuous workload, repeated images and local recordings | 20 min 48 s, 4,200 completed sources, two recoverable corrupt inputs, and 4,058 report rows. |
 | Actual Highway and Mumbai footage | 756 decoded frames at interval 1. Two unreadable Highway detections and zero Mumbai detections. Independent registration labels are unavailable. |
 
