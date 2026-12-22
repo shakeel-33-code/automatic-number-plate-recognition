@@ -20,6 +20,7 @@ from anpr.bootstrap import build_detector
 from anpr.bootstrap import build_registration_service as build_registration_service
 from anpr.core.config import Settings
 from anpr.core.logging import configure_logging
+from anpr.core.paths import source_identifier
 from anpr.domain.exceptions import ANPRError
 from anpr.domain.models import FrameMetadata
 from anpr.infrastructure.recognition.factory import build_recognizer
@@ -75,6 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     json.dumps(
                         {
                             "source_filename": path.name,
+                            "source_id": source_identifier(path),
                             "plates": plates,
                             "detection_ms": analyzed.detection_ms,
                             "pipeline_ms": analyzed.processing_ms,

@@ -20,6 +20,7 @@ from anpr.application.models import Frame
 from anpr.application.plate_extraction import extract_plate
 from anpr.application.reporting import ReportRecord
 from anpr.application.video_processing import AnalyzedFrame, VideoProcessor
+from anpr.core.paths import source_identifier
 from anpr.domain.models import Detection
 from anpr.infrastructure.media.annotation import (
     annotate_image,
@@ -61,7 +62,10 @@ class LocalSourceProcessor:
 
     @contextmanager
     def open(self, path: Path, index: int) -> Iterator[CompletedSource]:
-        stats = SourceStatistics(video=path.suffix.lower() in VIDEO_SUFFIXES)
+        stats = SourceStatistics(
+            video=path.suffix.lower() in VIDEO_SUFFIXES,
+            source_id=source_identifier(path),
+        )
         started = perf_counter()
         with ExitStack() as resources:
             stage = None
@@ -114,7 +118,11 @@ class LocalSourceProcessor:
                     outcome.refinement.ocr_ms if outcome.refinement else 0
                 )
                 row = ReportRecord.from_image(
-                    frame.metadata, plate.detection, outcome.decision, plate.processed_at_utc
+                    frame.metadata,
+                    plate.detection,
+                    outcome.decision,
+                    plate.processed_at_utc,
+                    source_id=stats.source_id,
                 )
                 rows.append(row)
                 stats.statuses[row.status] += 1
@@ -168,26 +176,30 @@ class LocalSourceProcessor:
                         )
                     )
                 else:
-                    stats.tracks += 1
-                    stats.observations_consolidated += item.observation_count - 1
-                    record = ReportRecord.from_track(item, datetime.now(UTC))
-                    if record is None:
-                        stats.duplicate_tracks += 1
-                    else:
+                    stats.tracks += item.fragment_count
+                    stats.observations_consolidated += item.within_track_observations
+                    stats.duplicate_tracks += item.suppressed_fragments
+                    record = ReportRecord.from_track(
+                        item, datetime.now(UTC), source_id=stats.source_id
+                    )
+                    if record is not None:
                         self._record(records, record, stats)
             stats.decoded_frames = frames.stats.decoded_frames
             stats.sampled_frames = frames.stats.sampled_frames
             stats.decode_end = frames.stats.end.value
+            stats.reported_frames = frames.stats.reported_frames
             stats.source_fps = frames.stats.source_fps
             stats.decoded_duration_seconds = frames.stats.decoded_duration_seconds
-            if stats.decode_end == "ended_before_reported_count":
+            if warning := stats.completion_warning(path.name):
                 logger.warning(
-                    "Decoder ended before the advisory frame count",
+                    "Decoded frame count disagrees with container metadata",
                     extra={
                         "context": {
-                            "source": path.name,
-                            "decoded_frames": stats.decoded_frames,
-                            "reported_frames": frames.stats.reported_frames,
+                            "source": warning.source_filename,
+                            "source_id": warning.source_id,
+                            "decoded_frames": warning.decoded_frames,
+                            "reported_frames": warning.reported_frames,
+                            "decode_end": warning.decode_end,
                         }
                     },
                 )

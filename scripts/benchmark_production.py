@@ -104,7 +104,7 @@ def profile(output: Path, arguments: list[str]) -> int:
         (OpenCVFrames, "__next__", "decode_to_next_sample"),
         (OpenCVPlatePreprocessor, "preprocess", "ocr_image_preprocessing"),
         (IoUPlateTracker, "update", "tracking"),
-        (ConsensusPolicy, "select", "consensus"),
+        (ConsensusPolicy, "evaluate", "consensus"),
         (ExcelWriter, "write_data", "excel_serialization"),
     ):
         setattr(owner, method, record(label, getattr(owner, method)))

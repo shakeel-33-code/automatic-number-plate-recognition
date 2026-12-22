@@ -61,8 +61,9 @@ flowchart TD
     ALT --> DECISION
     DECISION --> SCOPE{"Source type"}
     SCOPE -->|Image| IROWS["Bounded rows for the current image"]
-    SCOPE -->|Video| CONS["Track history, consensus, deduplication"]
-    CONS --> SPOOL["Finalized rows in a source spool"]
+    SCOPE -->|Video| CONS["Lifetime track evidence and bounded history"]
+    CONS --> VISIT["Evidence-aware visit consolidation"]
+    VISIT --> SPOOL["Finalized visit rows in a source spool"]
     IROWS --> EXPORT["Batch streams committed records to Excel"]
     SPOOL --> EXPORT
     EXPORT --> XLSX["Atomic workbook publication"]
@@ -78,9 +79,11 @@ flowchart TD
 
 ### Video and reporting
 
-`OpenCVFrameSource` decodes frames in source order and selects frames `1, 1+N, ...`. Frame numbers remain one-based. Timestamps are seconds from the start of the source, with an FPS fallback where available. A decoder shortfall against an advisory frame count appears as `decode_end`. [Media source](src/anpr/infrastructure/media/opencv.py)
+`OpenCVFrameSource` decodes frames in source order and selects frames `1, 1+N, ...`. Frame numbers remain one-based. Timestamps are seconds from the start of the source, with an FPS fallback where available. A completed decode with fewer or more frames than the container's advisory count produces a warning. Confirmed decoder errors still fail the source. [Media source](src/anpr/infrastructure/media/opencv.py)
 
-`IoUPlateTracker` associates detections to live source-local tracks with deterministic greedy matching. It expires tracks using media time, or frame distance when time is unavailable. Consensus ranks supported candidates across distinct frames and retains a bounded history. At finalization, the duplicate suppressor can consolidate non-overlapping fragments of the same candidate within a source-local five-second window. [Tracking](src/anpr/application/tracking.py) · [Consensus](src/anpr/application/consensus.py) · [Deduplication](src/anpr/application/deduplication.py)
+`IoUPlateTracker` associates detections through deterministic greedy matching and expires tracks by media time, with a frame-distance fallback. A track has a recent diagnostic deque and separate lifetime vote summaries for up to 32 supported candidates. The summaries retain support, weights, and representative observations without retaining pixels. If the cap is reached, weaker candidates can be evicted and a persistent conflict flag keeps the outcome in review. [Tracking](src/anpr/application/tracking.py) · [Consensus](src/anpr/application/consensus.py)
+
+The duplicate suppressor buffers up to 2,048 finalized visits. It can merge disjoint, uncontested matching fragments of the same source within the five-second window. The visit keeps the earliest track ID, the full observed time span, combined frame support, and the strongest representative. Overlap, ambiguous matches, incompatible outcomes, or missing timestamps keep rows separate. A pending visit is released when active and future tracks can no longer join it, when the buffer reaches capacity, or at end of source. [Deduplication](src/anpr/application/deduplication.py)
 
 Images hold their current report rows in memory. Videos spool finalized rows to disk. `BatchProcessor` consumes each completed source once through `ReportExporter`. `ExcelResultExporter` uses write-only worksheets, reconciles row totals, stores external strings as literal text, and atomically publishes the workbook. Optional visual artifacts stage per source. [Source adapter](src/anpr/infrastructure/local_source.py) · [Workbook adapter](src/anpr/infrastructure/exporting/excel.py)
 
@@ -89,10 +92,11 @@ Images hold their current report rows in memory. Videos spool finalized rows to 
 | Case | Behavior |
 | --- | --- |
 | Corrupt or inaccessible media | Report the source error and continue with valid files when possible. |
+| Advisory video count differs from decoded frames | Keep the completed source, write a CLI warning to stderr, and record both counts in JSON and Excel. |
 | PaddleOCR death, timed-out IPC, or malformed reply | Quarantine the worker, terminate and wait for its Windows process tree when necessary, and stop further OCR work. Publish completed source rows when possible. |
 | Ctrl+C | Cancel through the CLI. Interrupting source processing can preserve previously completed rows. |
 | Workbook finalization error | Preserve any prior destination. Leave the new run's artifact and worksheet serial ranges empty. |
-| Traceability | `selected_inputs` counts resolved eligible paths. `attempted_inputs` counts sources whose processing began. `successful_inputs` counts fully processed sources. `failed_inputs` and `skipped_inputs` explain incomplete work. |
+| Traceability | **Source ID** identifies a normalized, resolved path in both workbook data sheets and JSON. Moving a file changes its ID. `selected_inputs`, `attempted_inputs`, `successful_inputs`, `failed_inputs`, and `skipped_inputs` describe run completion. |
 
 ## Operating evidence and limits
 

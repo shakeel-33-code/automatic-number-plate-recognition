@@ -54,6 +54,7 @@ class DecodeEnd(StrEnum):
     NOT_FINISHED = "not_finished"
     EXHAUSTED = "exhausted"
     ENDED_BEFORE_REPORTED_COUNT = "ended_before_reported_count"
+    DECODED_BEYOND_REPORTED_COUNT = "decoded_beyond_reported_count"
     CLOSED_EARLY = "closed_early"
     FAILED = "failed"
 
@@ -195,11 +196,12 @@ class OpenCVFrameSource:
             if isinstance(exc, MediaProcessingError):
                 raise
             raise MediaProcessingError("Unable to decode a valid video frame") from exc
-        stats.end = (
-            DecodeEnd.ENDED_BEFORE_REPORTED_COUNT
-            if stats.reported_frames is not None and stats.decoded_frames < stats.reported_frames
-            else DecodeEnd.EXHAUSTED
-        )
+        stats.end = DecodeEnd.EXHAUSTED
+        if stats.reported_frames is not None:
+            if stats.decoded_frames < stats.reported_frames:
+                stats.end = DecodeEnd.ENDED_BEFORE_REPORTED_COUNT
+            elif stats.decoded_frames > stats.reported_frames:
+                stats.end = DecodeEnd.DECODED_BEYOND_REPORTED_COUNT
 
 
 def _record_timestamp(position: float, stats: DecodeStats) -> float | None:

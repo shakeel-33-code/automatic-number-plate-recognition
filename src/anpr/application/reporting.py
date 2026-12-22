@@ -34,6 +34,7 @@ class ReportRecord:
     validation: FormatStatus | None = None
     reasons: tuple[str, ...] = ()
     competing_candidates: tuple[str, ...] = ()
+    source_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.status, DecisionStatus):
@@ -93,6 +94,8 @@ class ReportRecord:
         detection: Detection,
         decision: RegistrationDecision,
         processed_at_utc: datetime | None = None,
+        *,
+        source_id: str | None = None,
     ) -> "ReportRecord":
         """Project the actual image decision and its two OCR attempts."""
         if metadata.frame_number is not None:
@@ -105,12 +108,17 @@ class ReportRecord:
             decision.selected.ocr.confidence if decision.selected else None,
             processed_at_utc,
             reasons=tuple(decision.reasons),
+            source_id=source_id,
             **_evidence(decision),
         )
 
     @classmethod
     def from_track(
-        cls, track: FinalizedTrack, processed_at_utc: datetime | None = None
+        cls,
+        track: FinalizedTrack,
+        processed_at_utc: datetime | None = None,
+        *,
+        source_id: str | None = None,
     ) -> "ReportRecord | None":
         """Project the final consensus and skip already-suppressed fragmented tracks."""
         if track.duplicate_of is not None:
@@ -135,6 +143,7 @@ class ReportRecord:
             **evidence,
             reasons=reasons,
             competing_candidates=tuple(candidate.text for candidate in vote.candidates[1:]),
+            source_id=source_id,
         )
 
 
@@ -163,6 +172,25 @@ def _evidence(decision: RegistrationDecision | None) -> _Evidence:
         else (),
         "validation": selected.validation.status if selected else None,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class VideoCompletionWarning:
+    """A completed decode disagreed with a container's advisory frame count."""
+
+    source_filename: str
+    source_id: str | None
+    decode_end: str
+    reported_frames: int
+    decoded_frames: int
+
+    @property
+    def message(self) -> str:
+        identity = f" [{self.source_id}]" if self.source_id is not None else ""
+        return (
+            f"{self.source_filename}{identity}: decoded {self.decoded_frames} frames, "
+            f"container reported {self.reported_frames} (advisory)"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +227,7 @@ class ProcessingSummary:
     expected_rejected: int | None = None
     expected_unreadable: int | None = None
     timing_basis: str | None = None
+    video_completion_warnings: tuple[VideoCompletionWarning, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.run_id.strip():

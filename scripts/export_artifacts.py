@@ -12,7 +12,7 @@ from pydantic import TypeAdapter
 
 from anpr.application.registration_decision import DecisionStatus
 from anpr.application.registration_recognition import RegistrationOutcome
-from anpr.application.reporting import ProcessingSummary, ReportRecord
+from anpr.application.reporting import ProcessingSummary, ReportRecord, VideoCompletionWarning
 from anpr.application.video_processing import FinalizedTrack
 from anpr.domain.models import Detection, FrameMetadata
 
@@ -151,7 +151,11 @@ class ArtifactReport:
                     outcome.refinement.ocr_ms if outcome.refinement else 0.0
                 )
                 yield ReportRecord.from_image(
-                    metadata, detection, outcome.decision, _processed_at(plate)
+                    metadata,
+                    detection,
+                    outcome.decision,
+                    _processed_at(plate),
+                    source_id=row.get("source_id"),
                 )
         if images != summary["images"] or statuses != Counter(summary["statuses"]):
             raise ValueError("Image artifact records disagree with their processing summary")
@@ -186,11 +190,15 @@ class ArtifactReport:
         statuses: Counter[str] = Counter()
         for row in _jsonl(directory / "tracks.jsonl"):
             track = _TRACK.validate_python(row)
-            count += 1
-            observations += track.observation_count - 1
-            record = ReportRecord.from_track(track, _processed_at(row))
+            count += track.fragment_count
+            observations += track.within_track_observations
+            duplicates += track.suppressed_fragments
+            record = ReportRecord.from_track(
+                track,
+                _processed_at(row),
+                source_id=summary.get("source_id"),
+            )
             if record is None:
-                duplicates += 1
                 continue
             if (row.get("accepted_event") is not None) != (
                 record.status is DecisionStatus.ACCEPTED
@@ -209,6 +217,20 @@ class ArtifactReport:
             raise ValueError("Video track records disagree with their processing summary")
         detection_calls = summary["detection_calls"]
         ocr_calls = summary["ocr_calls"]
+        decode = summary["decode"]
+        reported = decode.get("reported_frames")
+        decoded = decode["decoded_frames"]
+        warnings: tuple[VideoCompletionWarning, ...] = ()
+        if reported is not None and reported != decoded:
+            warnings = (
+                VideoCompletionWarning(
+                    summary["source"],
+                    summary.get("source_id"),
+                    decode["end"],
+                    reported,
+                    decoded,
+                ),
+            )
         self._summaries.append(
             ProcessingSummary(
                 run_id=directory.parent.name,
@@ -231,6 +253,7 @@ class ArtifactReport:
                 else 0.0,
                 ocr_ms=summary["mean_ocr_ms"] * ocr_calls if ocr_calls else 0.0,
                 processing_fps=summary["processing_fps"],
+                video_completion_warnings=warnings,
                 **_model_metadata(parent, self._legacy),
                 frame_sampling_interval=summary["sampling_interval"],
                 **_counts(dict(statuses)),
@@ -282,6 +305,9 @@ class ArtifactReport:
             expected_unreadable=_sum([row.expected_unreadable for row in rows]),
             timing_basis="Sum of recorded source-processing wall times "
             "(excludes model initialization and annotation)",
+            video_completion_warnings=tuple(
+                warning for row in rows for warning in row.video_completion_warnings
+            ),
         )
 
 

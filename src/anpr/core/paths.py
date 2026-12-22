@@ -1,6 +1,8 @@
 """Portable validation of workbook destination filenames."""
 
-from pathlib import PureWindowsPath
+from hashlib import sha256
+from os.path import normcase
+from pathlib import Path, PureWindowsPath
 
 
 def validate_excel_filename(filename: str) -> str:
@@ -14,3 +16,9 @@ def validate_excel_filename(filename: str) -> str:
     ):
         raise ValueError("Excel output must be a .xlsx filename within the output directory")
     return filename
+
+
+def source_identifier(path: Path) -> str:
+    """Derive a stable identifier from a resolved local path without storing it in Excel."""
+    canonical = normcase(str(path.resolve()))
+    return "src-" + sha256(canonical.encode("utf-8", errors="surrogatepass")).hexdigest()[:24]

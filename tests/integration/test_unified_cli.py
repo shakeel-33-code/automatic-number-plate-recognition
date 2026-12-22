@@ -21,7 +21,7 @@ from anpr.cli import app
 from anpr.core.config import Settings
 from anpr.domain.models import BoundingBox, Detection, OCRResult
 from anpr.infrastructure.exporting.excel import ExcelResultExporter
-from anpr.infrastructure.media.opencv import OpenCVFrameSource
+from anpr.infrastructure.media.opencv import OpenCVFrames, OpenCVFrameSource
 
 
 class FakeDetector:
@@ -118,8 +118,18 @@ def test_cli_mixed_batch_and_output_reconciliation(
     assert not list(run.glob(".source-*"))
     workbook = load_workbook(run / "recognitions.xlsx", read_only=True)
     try:
-        assert len(list(workbook["Recognitions"].values)) == 4
-        assert len(list(workbook["Manual Review"].values)) == 4
+        recognition = list(workbook["Recognitions"].values)
+        review = list(workbook["Manual Review"].values)
+        assert len(recognition) == len(review) == 4
+        assert recognition[0][-1] == review[0][-1] == "Source ID"
+        id_by_source = {
+            item["source_id"]
+            for item in summary["sources"]
+            if Path(item["source"]).name == "car.png"
+        }
+        assert len(id_by_source) == 2
+        assert {row[-1] for row in recognition[1:] if row[5] == "car.png"} == id_by_source
+        assert {row[-1] for row in review[1:] if row[1] == "car.png"} == id_by_source
     finally:
         workbook.close()
     second = CliRunner().invoke(
@@ -128,6 +138,101 @@ def test_cli_mixed_batch_and_output_reconciliation(
     assert second.exit_code == 0
     assert len(list(output.iterdir())) == 2
     assert len(initializations) == 2
+
+
+@pytest.mark.parametrize(
+    ("reported", "decode_end"),
+    [(6, "ended_before_reported_count"), (2, "decoded_beyond_reported_count")],
+)
+def test_video_count_discrepancy_is_an_advisory_in_all_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: int, decode_end: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    clip = tmp_path / "clip.avi"
+    writer = cv2.VideoWriter(str(clip), cv2.VideoWriter.fourcc(*"MJPG"), 10, (32, 24))
+    assert writer.isOpened()
+    try:
+        for _ in range(4):
+            writer.write(np.full((24, 32, 3), 128, dtype=np.uint8))
+    finally:
+        writer.release()
+    media_open = OpenCVFrameSource.open
+
+    @contextmanager
+    def with_advisory(self: OpenCVFrameSource, path: Path) -> Iterator[OpenCVFrames]:
+        with media_open(self, path) as video:
+            video.stats.reported_frames = reported
+            yield video
+
+    @contextmanager
+    def fake_bootstrap(settings: Settings, directory: Path) -> Iterator[ProcessingDependencies]:
+        yield _dependencies(settings, directory, FakeRecognizer())
+
+    monkeypatch.setattr(OpenCVFrameSource, "open", with_advisory)
+    monkeypatch.setattr("anpr.run.bootstrap", fake_bootstrap)
+    result = CliRunner().invoke(app, ["process", "--input", str(clip), "--quiet"])
+    assert result.exit_code == 0, result.exception
+    warning_text = " ".join(result.stderr.split())
+    assert "Warning:" in warning_text and f"container reported {reported}" in warning_text
+    assert len(result.stdout.splitlines()) == 1
+    run = next((tmp_path / "output").iterdir())
+    summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
+    assert summary["status"] == "completed" and not summary["failed_inputs"]
+    [source] = summary["sources"]
+    [warning] = summary["video_completion_warnings"]
+    assert source["decode_end"] == warning["decode_end"] == decode_end
+    assert source["reported_frames"] == warning["reported_frames"] == reported
+    assert source["decoded_frames"] == warning["decoded_frames"] == 4
+    workbook = load_workbook(run / "recognitions.xlsx", read_only=True)
+    try:
+        metrics = {row[0]: row[1:] for row in workbook["Processing Summary"].values}
+        assert metrics["Video completion warnings"][0] == 1
+        assert metrics["Video frame-count warning 1"] == (decode_end, warning["message"])
+    finally:
+        workbook.close()
+
+
+def test_consolidated_visit_exports_the_later_stronger_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    clip = tmp_path / "fragmented.avi"
+    writer = cv2.VideoWriter(str(clip), cv2.VideoWriter.fourcc(*"MJPG"), 10, (32, 24))
+    assert writer.isOpened()
+    try:
+        for pixel in (128, *([0] * 9), *([128] * 6)):
+            writer.write(np.full((24, 32, 3), pixel, dtype=np.uint8))
+    finally:
+        writer.release()
+
+    class FragmentReader:
+        def __init__(self) -> None:
+            self.confidences = iter([0.70, *([0.99] * 6)])
+
+        def recognize(self, image: ImageArray) -> OCRResult:
+            return OCRResult("MH12AB1234", next(self.confidences))
+
+    @contextmanager
+    def fake_bootstrap(settings: Settings, directory: Path) -> Iterator[ProcessingDependencies]:
+        yield _dependencies(settings, directory, FragmentReader())
+
+    monkeypatch.setattr("anpr.run.bootstrap", fake_bootstrap)
+    result = CliRunner().invoke(app, ["process", "--input", str(clip), "--quiet"])
+    assert result.exit_code == 0, result.exception
+    run = next((tmp_path / "output").iterdir())
+    summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
+    assert summary["statistics"]["unique_tracks"] == 2
+    assert summary["statistics"]["duplicate_tracks_suppressed"] == 1
+    assert summary["statistics"]["observations_consolidated"] == 5
+    workbook = load_workbook(run / "recognitions.xlsx", read_only=True)
+    try:
+        [row] = list(workbook["Recognitions"].values)[1:]
+        assert row[4] == pytest.approx(0.99)
+        assert row[7] == 11 and row[9] == 1
+        assert row[10] == pytest.approx(0) and row[11] == pytest.approx(1.5)
+        assert row[12:14] == (7, 7)
+    finally:
+        workbook.close()
 
 
 def test_interrupt_creates_run_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

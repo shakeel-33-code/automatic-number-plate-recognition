@@ -1,6 +1,59 @@
 # Automatic Number Plate Recognition
 
-ANPR is a Windows CLI for reviewing number plates in local images and recorded video. It detects plates with the supplied YOLOv8l checkpoint, reads original-resolution crops, and exports review evidence to Excel. Video adds source-local tracking and temporal consensus. Automatic acceptance is disabled by default.
+ANPR turns vehicle photos and recorded video into an Excel report for human review. It runs locally on Windows, identifies possible registration numbers, and groups repeat sightings in a recording when the evidence supports a match.
+
+[Try the demo](docs/DEMO.md) · [Set up the application](#setup) · [Explore the architecture](ARCHITECTURE.md)
+
+## From media to report
+
+```mermaid
+flowchart LR
+    input(["Local media<br/>Photos or video"])
+    detect["Find plates<br/>In photos or frames"]
+    read["Read plates<br/>Crop and read text"]
+    group["Prepare records<br/>Check format<br/>Group video sightings"]
+    output(["Publish results<br/>Excel and JSON"])
+
+    input --> detect --> read --> group --> output
+
+    classDef media fill:#e6effc,stroke:#4775ad,color:#173554,stroke-width:1.5px
+    classDef processing fill:#eef2ff,stroke:#626fad,color:#25315b,stroke-width:1.5px
+    classDef deliverable fill:#e3f5ee,stroke:#39846d,color:#174b3d,stroke-width:1.5px
+    class input media
+    class detect,read,group processing
+    class output deliverable
+```
+
+Each photo detection becomes a report row. For video, the application tracks plates across sampled frames, compares repeated reads, and consolidates matching fragments into one visit. It keeps conflicting reads visible for review.
+
+## What reviewers receive
+
+```mermaid
+flowchart LR
+    run(["Completed run"])
+    workbook["Excel workbook"]
+    json["JSON summary<br/>Sources, status and failures"]
+    records["Recognitions<br/>Candidates and confidence"]
+    review["Manual Review<br/>Review outcomes and reasons"]
+    summary["Processing Summary<br/>Counts, timing and warnings"]
+
+    run --> workbook
+    run --> json
+    workbook --> records
+    workbook --> review
+    workbook --> summary
+
+    classDef runNode fill:#e6effc,stroke:#4775ad,color:#173554,stroke-width:1.5px
+    classDef file fill:#e3f5ee,stroke:#39846d,color:#174b3d,stroke-width:1.5px
+    classDef sheet fill:#eef2ff,stroke:#626fad,color:#25315b,stroke-width:1.5px
+    classDef attention fill:#fff1d8,stroke:#ad7823,color:#573b11,stroke-width:1.5px
+    class run runNode
+    class workbook,json file
+    class records,summary sheet
+    class review attention
+```
+
+Reviewers can trace each result back to its source and, for video, the recorded time. Automatic acceptance is disabled by default, so the workbook supports a human decision.
 
 ## Setup
 
@@ -65,10 +118,9 @@ The application loads one detector and one recognizer per run. A worker protocol
 
 ## Outputs and troubleshooting
 
-- **Recognitions** has one row per image detection or unsuppressed video track.
-- **Manual Review** has unaccepted outcomes, OCR attempts, decisions, reasons, and correction suggestions.
-- **Processing Summary** has measured counts and timing. `summary.json` adds source status, failed and skipped inputs, and artifact locations. Worksheet serial ranges appear after successful workbook publication.
-- `--annotate` and `--save-crops` create private media. Logs live in the run's `logs/` directory. A successful run with zero detections still writes a workbook with headers and a summary.
+Match **Source ID** in Excel to `summary.json` to distinguish files with the same name. The JSON also records decoded and reported frame counts, failed and skipped inputs, and artifact locations. Worksheet serial ranges appear after successful workbook publication.
+
+`--annotate` and `--save-crops` create private media. Logs live in the run's `logs/` directory. A successful run with zero detections still writes a workbook with headers and a summary.
 
 | Symptom | Check |
 | --- | --- |
@@ -76,9 +128,10 @@ The application loads one detector and one recognizer per run. A worker protocol
 | CUDA unavailable | Use `--device auto` or `--device cpu`. |
 | Worker error or timeout | Inspect `logs/paddleocr.log`, verify the locked interpreter, and retry remaining inputs after resolving the failure. |
 | Partial batch | Read `failed_inputs` and `skipped_inputs` in `summary.json`. |
+| Video completion warning | Compare actual decoded frames with the advisory container count in the CLI, JSON, or Processing Summary. A discrepancy by itself still permits successful publication. |
 | Workbook publication fails | Check output permissions, disk space, and any open file handle at the destination. |
 
-Native exit codes are `0` success, `1` run failure, `2` invalid input or configuration, `3` partial batch, and `130` interruption. Quiet mode prints the run directory when one is created. Read `summary.json` for the native outcome when a launcher translates nonzero codes.
+Native exit codes are `0` success, `1` run failure, `2` invalid input or configuration, `3` partial batch, and `130` interruption. Quiet mode prints the run directory to stdout and advisory video warnings to stderr. Read `summary.json` for the native outcome when a launcher translates nonzero codes.
 
 ## Engineering and verification
 
@@ -102,7 +155,7 @@ uv run --locked pytest --cov=anpr --cov-report=term
 
 For the model smoke tests, set `ANPR_RUN_MODEL_SMOKE=1`, `ANPR_RUN_OCR_SMOKE=1`, and `ANPR_TEST_IMAGE` to the absolute path to `Dataset/images/AN1.jpg`. Provision EasyOCR weights for its smoke test. The demo exercises the isolated PaddleOCR worker.
 
-The final suite passed 383 tests with 88% branch-inclusive coverage, including the enabled YOLO and EasyOCR smoke tests.
+The corrective review passed 392 tests with 89% branch-inclusive coverage, including the enabled YOLO and EasyOCR smoke tests.
 
 ### Measured scope
 

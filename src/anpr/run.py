@@ -142,6 +142,7 @@ def execute_run(
         skipped = tuple(str(path) for path in discovered.paths[attempted:])
     workbook = directory / settings.excel_filename
     workbook_published = statistics is not None and workbook.is_file()
+    warnings = batch.completion_warnings() if batch is not None else ()
     artifacts = {
         "workbook": str(workbook) if workbook_published else None,
         "summary": str(directory / "summary.json"),
@@ -178,6 +179,9 @@ def execute_run(
         "attempted_inputs": attempted,
         "successful_inputs": len(sources),
         "failed_inputs": [asdict(item) for item in failed],
+        "video_completion_warnings": [
+            {**asdict(warning), "message": warning.message} for warning in warnings
+        ],
         "skipped_inputs": skipped,
         "error": failure,
         "initialization": initialization,

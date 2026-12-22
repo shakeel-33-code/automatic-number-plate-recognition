@@ -36,7 +36,7 @@ uv run --locked anpr process --input Dataset/videos/repeat_test.mp4 --output $de
 | Photo | One detection and one review row, an annotated image, and a plate crop. |
 | Controlled recording | 200 decoded frames, 40 sampled frames, 10 detections, and one consolidated review row. The annotated copy has 200 frames. |
 
-Open the workbook and compare **Recognitions**, **Manual Review**, and **Processing Summary**. Use the serial number to link a review row back to the consolidated observation. `summary.json` records the status, configuration, model timings, source counts, and artifact paths.
+Open the workbook and compare **Recognitions**, **Manual Review**, and **Processing Summary**. Use the serial number to connect a review row to its consolidated observation. Use **Source ID** to connect it to the resolved input in `summary.json`, even when two files have the same basename.
 
 ## 3. Exercise a mixed directory and error recovery
 
@@ -73,7 +73,7 @@ The blank image succeeds with zero rows in Recognitions and Manual Review. The m
 uv run --locked anpr process --input Dataset/videos/highway.mp4 --input Dataset/videos/mumbai.mp4 --output $demoOutput --annotate
 ```
 
-With the approved interval of 1, the observed results were 300 Highway frames with two unreadable detections and 456 Mumbai frames with zero detections. The Mumbai container advertises 459 frames. The run records the decoder shortfall. The recordings lack independent registration labels and establish playback and processing behavior.
+With the approved interval of 1, the observed results were 300 Highway frames with two unreadable detections and 456 Mumbai frames with zero detections. Mumbai's 459-frame container count produces an advisory warning in stderr, JSON, and the workbook while the run succeeds. The recordings lack independent registration labels and establish playback and processing behavior.
 
 ## Presentation sequence
 

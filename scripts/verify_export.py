@@ -77,6 +77,7 @@ def _expected_recognition(serial: int, record: ReportRecord) -> tuple[object, ..
         record.observation_count,
         record.consensus_support,
         record.processed_at_utc,
+        record.source_id,
     )
 
 
@@ -100,6 +101,7 @@ def _expected_review(serial: int, record: ReportRecord) -> tuple[object, ...]:
         record.primary_raw_text,
         record.retry_raw_text,
         "\n".join(record.competing_candidates) or None,
+        record.source_id,
     )
 
 
@@ -156,6 +158,7 @@ def verify_workbook(path: Path, report: ArtifactReport) -> dict[str, Any]:
             "Total images processed": measured.images,
             "Total videos processed": measured.videos,
             "Total decoded frames": measured.decoded_frames,
+            "Video completion warnings": len(measured.video_completion_warnings),
             "Total sampled frames": measured.sampled_frames,
             "Total detections": measured.detections,
             "Detection calls": measured.detection_calls,

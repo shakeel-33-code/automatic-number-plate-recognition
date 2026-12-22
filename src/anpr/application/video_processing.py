@@ -8,8 +8,8 @@ from time import perf_counter
 
 from anpr.application.consensus import (
     ConsensusPolicy,
-    ConsensusReason,
     TrackConsensus,
+    TrackEvidence,
     TrackObservation,
 )
 from anpr.application.deduplication import DuplicateSuppressor
@@ -43,7 +43,7 @@ class AnalyzedFrame:
 
 @dataclass(frozen=True, slots=True)
 class FinalizedTrack:
-    """Exportable track record with bounded diagnostic history and deduplication provenance."""
+    """Exportable visit with a canonical track and bounded diagnostic history."""
 
     source_id: str
     track_id: int
@@ -53,6 +53,15 @@ class FinalizedTrack:
     history: tuple[TrackObservation, ...]
     consensus: TrackConsensus
     duplicate_of: int | None
+    fragment_count: int = 1
+
+    @property
+    def within_track_observations(self) -> int:
+        return self.observation_count - self.fragment_count
+
+    @property
+    def suppressed_fragments(self) -> int:
+        return self.fragment_count - 1 + (self.duplicate_of is not None)
 
     def to_event(self, processed_at_utc: datetime) -> PlateEvent | None:
         """Return an accepted event only for an unsuppressed track."""
@@ -65,10 +74,12 @@ class FinalizedTrack:
 class _TrackHistory:
     first_seen: FrameMetadata
     observations: deque[TrackObservation]
+    evidence: TrackEvidence
     count: int = 0
 
     def add(self, observation: TrackObservation) -> None:
         self.observations.append(observation)
+        self.evidence.add(observation)
         self.count += 1
 
 
@@ -100,7 +111,7 @@ class VideoProcessor:
     def process(
         self, source_id: str, frames: Iterable[Frame]
     ) -> Iterator[AnalyzedFrame | FinalizedTrack]:
-        """Process sampled frames; finalize expired tracks and flush at normal stream end."""
+        """Process frames and publish visits after the duplicate window closes."""
         tracker = self._tracker_factory()
         duplicates = self._duplicate_factory()
         histories: dict[int, _TrackHistory] = {}
@@ -109,10 +120,10 @@ class VideoProcessor:
             detections = self._detector.detect(frame.image)
             detection_ms = (perf_counter() - started) * 1000
             update = tracker.update(frame.metadata, detections)
-            ended = tuple(
-                self._finalize(source_id, track_id, histories.pop(track_id), duplicates)
-                for track_id in update.expired_ids
-            )
+            ended: list[FinalizedTrack] = []
+            for track_id in update.expired_ids:
+                track = self._finalize(source_id, track_id, histories.pop(track_id))
+                ended.extend(duplicates.add(track, self._consensus, self._history_size))
             plates = []
             ocr_calls = 0
             ocr_ms = 0.0
@@ -129,12 +140,14 @@ class VideoProcessor:
                 )
                 history = histories.get(track_id)
                 if history is None:
-                    history = _TrackHistory(frame.metadata, deque(maxlen=self._history_size))
+                    history = _TrackHistory(
+                        frame.metadata,
+                        deque(maxlen=self._history_size),
+                        TrackEvidence(self._consensus.minimum_confidence),
+                    )
                     histories[track_id] = history
                 history.add(observation)
-                plates.append(
-                    TrackedPlate(observation, self._consensus.select(tuple(history.observations)))
-                )
+                plates.append(TrackedPlate(observation, self._consensus.evaluate(history.evidence)))
             analyzed = AnalyzedFrame(
                 frame,
                 tuple(plates),
@@ -144,33 +157,33 @@ class VideoProcessor:
                 (perf_counter() - started) * 1000,
             )
             yield from ended
+            now = frame.metadata.video_timestamp_seconds
+            if now is not None:
+                # An active track may have started within an older visit's window.
+                watermark = min(
+                    (
+                        timestamp
+                        for history in histories.values()
+                        if (timestamp := history.first_seen.video_timestamp_seconds) is not None
+                    ),
+                    default=now,
+                )
+                yield from duplicates.expire(watermark)
             yield analyzed
         for track_id in tracker.finish():
-            yield self._finalize(source_id, track_id, histories.pop(track_id), duplicates)
+            track = self._finalize(source_id, track_id, histories.pop(track_id))
+            yield from duplicates.add(track, self._consensus, self._history_size)
+        yield from duplicates.finish()
 
-    def _finalize(
-        self, source_id: str, track_id: int, history: _TrackHistory, duplicates: DuplicateSuppressor
-    ) -> FinalizedTrack:
+    def _finalize(self, source_id: str, track_id: int, history: _TrackHistory) -> FinalizedTrack:
         observations = tuple(history.observations)
-        vote = self._consensus.select(observations)
-        last_seen = observations[-1].metadata
-        duplicate = None
-        if len(vote.candidates) == 1 and ConsensusReason.CONFLICT not in vote.reasons:
-            duplicate = duplicates.record(
-                source_id,
-                track_id,
-                vote.candidates[0].text,
-                history.first_seen.video_timestamp_seconds,
-                last_seen.video_timestamp_seconds,
-                status=vote.status,
-            )
         return FinalizedTrack(
             source_id,
             track_id,
             history.first_seen,
-            last_seen,
+            observations[-1].metadata,
             history.count,
             observations,
-            vote,
-            duplicate,
+            self._consensus.evaluate(history.evidence),
+            None,
         )

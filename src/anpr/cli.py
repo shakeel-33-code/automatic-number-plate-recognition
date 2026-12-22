@@ -230,6 +230,8 @@ def process(
     except OSError as exc:
         console.print(f"Unable to create or write the run directory: {exc}", markup=False)
         raise typer.Exit(1) from exc
+    for warning in result.summary["video_completion_warnings"]:
+        console.print(f"Warning: {warning['message']}", markup=False)
     if not quiet:
         table = Table(title=f"Run {result.status.replace('_', ' ')}")
         table.add_column("Metric")

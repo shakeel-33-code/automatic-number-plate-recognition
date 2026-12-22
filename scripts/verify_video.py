@@ -23,6 +23,7 @@ from anpr.application.video_processing import AnalyzedFrame, VideoProcessor
 from anpr.bootstrap import build_detector, build_registration_service, build_video_processor
 from anpr.core.config import Settings
 from anpr.core.logging import configure_logging
+from anpr.core.paths import source_identifier
 from anpr.domain.exceptions import ANPRError
 from anpr.infrastructure.media.annotation import annotate_video as annotate_video
 from anpr.infrastructure.media.annotation import overlay_row as _overlay_row
@@ -71,19 +72,22 @@ def verify_source(
                 )
                 peak_rss = max(peak_rss, process.memory_info().rss)
             else:
-                totals["tracks"] += 1
-                totals["observations_consolidated"] += item.observation_count - 1
+                totals["tracks"] += item.fragment_count
+                totals["observations_consolidated"] += item.within_track_observations
+                totals["duplicate_tracks_suppressed"] += item.suppressed_fragments
                 comparisons = {
-                    strategy.value: replace(policy, strategy=strategy).select(item.history)
+                    strategy.value: replace(policy, strategy=strategy).rank(
+                        item.consensus.candidates
+                    )
                     for strategy in ConsensusStrategy
                 }
+                representative = item.consensus.representative
+                selected = representative.registration.selected if representative else None
                 texts = {
-                    strategy: (
-                        vote.representative.registration.selected.normalized_text
-                        if vote.representative and vote.representative.registration.selected
-                        else None
-                    )
-                    for strategy, vote in comparisons.items()
+                    strategy: ranked[0].text
+                    if ranked
+                    else (selected.normalized_text if selected else None)
+                    for strategy, ranked in comparisons.items()
                 }
                 strategies["comparable_tracks"] += 1
                 strategies["all_agree"] += len(set(texts.values())) == 1
@@ -102,8 +106,6 @@ def verify_source(
                     statuses[item.consensus.status] += 1
                     totals["accepted_events"] += event is not None
                     consolidated.write(line)
-                else:
-                    totals["duplicate_tracks_suppressed"] += 1
         stats = frames.stats
     elapsed = perf_counter() - start
     completed_at = datetime.now(UTC)
@@ -112,6 +114,7 @@ def verify_source(
         annotations = annotate_video(path, directory / "annotated.mp4", directory / "frames.jsonl")
     summary = {
         "source": path.name,
+        "source_id": source_identifier(path),
         "started_at_utc": started_at.isoformat(),
         "completed_at_utc": completed_at.isoformat(),
         "sampling_interval": sampling,

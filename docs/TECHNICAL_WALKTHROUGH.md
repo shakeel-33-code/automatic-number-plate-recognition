@@ -28,13 +28,13 @@ The child runs Python in isolated mode and loads only the main process's ANPR pa
 Confidence is provider output and can be high for incorrect text. In the matched 599-image evaluation, 32 of 134 selected reads at confidence at least 0.95 were wrong. Format plausibility also says nothing about legal issuance. The deployed policy keeps automatic acceptance disabled.
 
 **How do you avoid duplicate records without losing true re-entries?**  
-The tracker uses source-local IoU and elapsed media time. At finalization, the suppressor can merge non-overlapping fragments of the same supported candidate within five seconds. Different source identity, incompatible outcomes, or a longer gap preserve separate evidence.
+The tracker uses source-local IoU and elapsed media time. The suppressor buffers finalized visits and combines uncontested matching fragments within five seconds. The merged row keeps the strongest observed evidence, total support, and first and last timestamps. Overlapping or ambiguous matches and longer gaps preserve separate rows.
 
 **What happens if OCR or the workbook fails?**  
 Request identity, bounded replies, deadlines, and process-tree cleanup protect the worker boundary. A lost provider stops remaining work. Completed sources can still be published. Excel stages output before atomic replacement, and JSON only exposes worksheet row ranges for a published workbook.
 
 **How does memory scale with video length?**  
-Decoding and export are streamed. The application keeps only the current frame's pixels and configured track histories. Finalized video rows spool to disk, and OpenPyXL writes worksheets incrementally. Run-level source metadata grows with the number of inputs.
+Decoding and export are streamed. The application keeps the current frame's pixels, a short diagnostic history, and up to 32 lifetime candidate summaries per track. A bounded visit buffer retains evidence until publication. Finalized rows spool to disk, and OpenPyXL writes worksheets incrementally. Run-level source metadata grows with the number of inputs.
 
 **What did the 95.08% F1 and the 46.08% OCR result measure?**  
 F1 used one-to-one localization matches at IoU 0.50. OCR exact match used every one of the 599 development references, including detector misses. The results use the existing corpus. Independent labelled CCTV accuracy remains open.

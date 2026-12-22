@@ -48,6 +48,7 @@ RECOGNITION_HEADERS = (
     "Observation count",
     "Consensus support",
     "Processing date and time (UTC)",
+    "Source ID",
 )
 REVIEW_HEADERS = (
     "Serial number",
@@ -68,6 +69,7 @@ REVIEW_HEADERS = (
     "Primary raw OCR text",
     "Retry raw OCR text",
     "Competing candidates",
+    "Source ID",
 )
 SUMMARY_HEADERS = ("Metric", "Value", "Definition / unit")
 _HEADER_FILL = PatternFill("solid", fgColor="193754")
@@ -192,6 +194,7 @@ def _recognition_row(index: int, item: ReportRecord) -> tuple[CellValue, ...]:
         item.observation_count,
         item.consensus_support,
         item.processed_at_utc,
+        item.source_id,
     )
 
 
@@ -215,6 +218,7 @@ def _review_row(index: int, item: ReportRecord) -> tuple[CellValue, ...]:
         item.primary_raw_text,
         item.retry_raw_text,
         "\n".join(item.competing_candidates) or None,
+        item.source_id,
     )
 
 
@@ -381,6 +385,16 @@ def _summary_rows(
             "Candidates require the disposition shown in Recognitions",
             None,
         ),
+        (
+            "Video completion warnings",
+            len(summary.video_completion_warnings),
+            "Completed decodes with advisory frame-count discrepancies",
+            INTEGER_FORMAT,
+        ),
+        *[
+            (f"Video frame-count warning {index}", warning.decode_end, warning.message, None)
+            for index, warning in enumerate(summary.video_completion_warnings, 1)
+        ],
     ]
 
 
@@ -451,13 +465,13 @@ class ExcelResultExporter:
                     workbook,
                     "Recognitions",
                     RECOGNITION_HEADERS,
-                    (12, 24, 23, 17, 16, 28, 13, 14, 17, 12, 18, 18, 15, 17, 30),
+                    (12, 24, 23, 17, 16, 28, 13, 14, 17, 12, 18, 18, 15, 17, 30, 32),
                 )
                 review = _sheet(
                     workbook,
                     "Manual Review",
                     REVIEW_HEADERS,
-                    (12, 28, 12, 14, 17, 28, 24, 32, 17, 16, 17, 19, 45, 23, 30, 28, 28, 32),
+                    (12, 28, 12, 14, 17, 28, 24, 32, 17, 16, 17, 19, 45, 23, 30, 28, 28, 32, 32),
                 )
                 totals = _sheet(workbook, "Processing Summary", SUMMARY_HEADERS, (36, 33, 78))
             except Exception as exc:

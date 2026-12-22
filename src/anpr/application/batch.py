@@ -11,7 +11,7 @@ from time import perf_counter
 from anpr.application.exceptions import RecognitionUnavailableError
 from anpr.application.interfaces import ReportExporter
 from anpr.application.registration_decision import DecisionStatus
-from anpr.application.reporting import ProcessingSummary, ReportRecord
+from anpr.application.reporting import ProcessingSummary, ReportRecord, VideoCompletionWarning
 from anpr.domain.exceptions import ANPRError
 
 
@@ -35,6 +35,24 @@ class SourceStatistics:
     decode_end: str | None = None
     source_fps: float | None = None
     decoded_duration_seconds: float | None = None
+    source_id: str | None = None
+    reported_frames: int | None = None
+
+    def completion_warning(self, source_filename: str) -> VideoCompletionWarning | None:
+        if (
+            self.video
+            and self.decode_end is not None
+            and self.reported_frames is not None
+            and self.decoded_frames != self.reported_frames
+        ):
+            return VideoCompletionWarning(
+                source_filename,
+                self.source_id,
+                self.decode_end,
+                self.reported_frames,
+                self.decoded_frames,
+            )
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,5 +203,14 @@ class BatchProcessor:
             expected_unreadable=counts[DecisionStatus.UNREADABLE],
             timing_basis="Source processing and report row streaming, excluding model "
             "initialization and final XLSX serialization",
+            video_completion_warnings=self.completion_warnings(),
         )
         return self.final_summary
+
+    def completion_warnings(self) -> tuple[VideoCompletionWarning, ...]:
+        """Return advisory discrepancies for sources that completed processing."""
+        return tuple(
+            warning
+            for path, stats in self.succeeded
+            if (warning := stats.completion_warning(Path(path).name)) is not None
+        )
