@@ -13,42 +13,20 @@ from tempfile import mkdtemp
 from time import perf_counter
 
 from anpr.application.exceptions import ModelInitializationError
-from anpr.application.interfaces import PlateRecognizer
-from anpr.application.registration_decision import DecisionStatus, RecognitionDecisionPolicy
-from anpr.application.registration_recognition import CropPadding, RegistrationRecognitionService
+from anpr.application.registration_decision import DecisionStatus
 from anpr.core.config import Settings
 from anpr.core.logging import configure_logging
 from anpr.domain.exceptions import ANPRError
 from anpr.domain.models import FrameMetadata
-from anpr.domain.registration import RegistrationPolicy
 from anpr.infrastructure.recognition.factory import build_recognizer
 from scripts.evaluation_media import MAX_BYTES, MAX_PIXELS
 from scripts.verify_detection import read_image
-from scripts.verify_recognition import build_detector
+from anpr.bootstrap import build_detector
+from anpr.bootstrap import build_registration_service as build_registration_service
+from anpr.application.image_processing import ImageProcessor
+from anpr.application.models import Frame
 
 logger = logging.getLogger(__name__)
-
-
-def build_registration_service(
-    settings: Settings, reader: PlateRecognizer
-) -> RegistrationRecognitionService:
-    """Compose the same registration workflow for image and video verification."""
-    policy = RecognitionDecisionPolicy(
-        RegistrationPolicy(
-            settings.enabled_registration_prefixes, settings.registration_allow_bharat
-        ),
-        settings.registration_minimum_confidence,
-        settings.registration_automatic_acceptance,
-    )
-    padding = (
-        CropPadding(
-            settings.registration_refinement_horizontal_padding,
-            settings.registration_refinement_vertical_padding,
-        )
-        if settings.registration_refinement_enabled or settings.registration_automatic_acceptance
-        else None
-    )
-    return RegistrationRecognitionService(reader, policy, settings.plate_crop_padding, padding)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -66,7 +44,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         reader = build_recognizer(settings)
         ocr_initialization_ms = (perf_counter() - started) * 1000
         detector = build_detector(settings)
-        service = build_registration_service(settings, reader)
+        processor = ImageProcessor(detector, build_registration_service(settings, reader))
         output = settings.output_dir / "registration_evaluation"
         output.mkdir(parents=True, exist_ok=True)
         run = Path(mkdtemp(prefix="verification_", dir=output))
@@ -76,14 +54,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         with (run / "decisions.jsonl").open("x", encoding="utf-8") as records:
             for path in args.images:
                 image = read_image(path, max_bytes=MAX_BYTES, max_pixels=MAX_PIXELS)
-                frame_started = perf_counter()
+                analyzed = processor.process(Frame(image, FrameMetadata(path.name)))
                 plates = []
-                detections = detector.detect(image)
-                detection_ms = (perf_counter() - frame_started) * 1000
-                for detection in detections:
-                    outcome = service.recognize(image, detection.bounding_box)
+                for plate in analyzed.plates:
+                    detection, outcome = plate.detection, plate.outcome
                     statuses[outcome.decision.status] += 1
-                    processed_at = datetime.now(UTC)
+                    processed_at = plate.processed_at_utc
                     event = outcome.decision.to_event(
                         detection, FrameMetadata(path.name), processed_at
                     )
@@ -100,8 +76,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         {
                             "source_filename": path.name,
                             "plates": plates,
-                            "detection_ms": detection_ms,
-                            "pipeline_ms": (perf_counter() - frame_started) * 1000,
+                            "detection_ms": analyzed.detection_ms,
+                            "pipeline_ms": analyzed.processing_ms,
                         },
                         default=_json_value,
                         allow_nan=False,

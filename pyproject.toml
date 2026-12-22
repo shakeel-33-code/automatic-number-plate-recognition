@@ -18,6 +18,9 @@ dependencies = [
     "rich>=13.9,<16",
 ]
 
+[project.scripts]
+anpr = "anpr.cli:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8.3,<10",

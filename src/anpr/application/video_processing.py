@@ -84,6 +84,7 @@ class VideoProcessor:
         *,
         history_size: int = 24,
         duplicate_window_seconds: float = 5.0,
+        duplicate_factory: Callable[[], DuplicateSuppressor] | None = None,
     ) -> None:
         if history_size < consensus.minimum_support:
             raise InvalidInputError("Track history must accommodate the minimum consensus support")
@@ -92,14 +93,16 @@ class VideoProcessor:
         self._tracker_factory = tracker_factory
         self._consensus = consensus
         self._history_size = history_size
-        self._duplicate_window = duplicate_window_seconds
+        self._duplicate_factory = duplicate_factory or (
+            lambda: DuplicateSuppressor(duplicate_window_seconds)
+        )
 
     def process(
         self, source_id: str, frames: Iterable[Frame]
     ) -> Iterator[AnalyzedFrame | FinalizedTrack]:
         """Process sampled frames; finalize expired tracks and flush at normal stream end."""
         tracker = self._tracker_factory()
-        duplicates = DuplicateSuppressor(self._duplicate_window)
+        duplicates = self._duplicate_factory()
         histories: dict[int, _TrackHistory] = {}
         for frame in frames:
             started = perf_counter()

@@ -14,6 +14,8 @@ from time import perf_counter
 
 import cv2
 
+from anpr.bootstrap import build_detector as build_detector
+from anpr.bootstrap import build_preprocessor as build_preprocessor
 from anpr.application.models import ImageArray
 from anpr.application.plate_extraction import extract_plate
 from anpr.application.recognition import PlateRecognitionService, RecognitionOutcome
@@ -21,8 +23,6 @@ from anpr.core.config import Settings
 from anpr.core.logging import configure_logging
 from anpr.domain.exceptions import ANPRError
 from anpr.domain.models import Detection, OCRResult
-from anpr.infrastructure.detection.yolo import YOLOPlateDetector
-from anpr.infrastructure.preprocessing.opencv import OpenCVPlatePreprocessor
 from anpr.infrastructure.recognition.factory import build_recognizer
 from scripts.evaluation_metrics import ImageLabel, encode_detections, load_labels
 from scripts.recognition_metrics import (
@@ -43,28 +43,6 @@ class VerifiedPlate:
     crop: ImageArray
     outcome: RecognitionOutcome
     extraction_ms: float
-
-
-def build_detector(settings: Settings) -> YOLOPlateDetector:
-    return YOLOPlateDetector(
-        settings.model_path,
-        confidence_threshold=settings.detection_confidence,
-        iou_threshold=settings.detection_iou_threshold,
-        image_size=settings.input_image_size,
-        device=settings.inference_device,
-    )
-
-
-def build_preprocessor(settings: Settings) -> OpenCVPlatePreprocessor:
-    return OpenCVPlatePreprocessor(
-        target_height=settings.ocr_preprocess_target_height,
-        max_width=settings.ocr_preprocess_max_width,
-        grayscale=settings.ocr_preprocess_grayscale,
-        clahe=settings.ocr_preprocess_clahe,
-        denoise=settings.ocr_preprocess_denoise,
-        sharpen=settings.ocr_preprocess_sharpen,
-        adaptive_threshold=settings.ocr_preprocess_adaptive_threshold,
-    )
 
 
 def create_run_directory(output_dir: Path, prefix: str = "run") -> Path:

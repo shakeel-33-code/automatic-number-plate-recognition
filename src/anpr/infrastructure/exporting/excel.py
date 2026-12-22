@@ -350,7 +350,7 @@ def _summary_rows(
         (
             "Overall processing FPS",
             summary.processing_fps,
-            "Sampled video frames per measured second",
+            "Processed image and sampled video frames per measured second",
             DECIMAL_FORMAT,
         ),
         ("Detection model", summary.detection_model, "Recorded checkpoint", None),

@@ -17,6 +17,7 @@ from anpr.core.logging import configure_logging
 from anpr.domain.exceptions import ANPRError
 from anpr.domain.models import Detection
 from anpr.infrastructure.detection.yolo import YOLOPlateDetector
+from anpr.infrastructure.media.annotation import write_png as _write_png
 from anpr.infrastructure.media.opencv import IMAGE_SUFFIXES as IMAGE_SUFFIXES
 from anpr.infrastructure.media.opencv import read_image as read_image
 
@@ -39,14 +40,6 @@ def annotate_image(image: ImageArray, detections: Sequence[Detection]) -> ImageA
             1,
         )
     return annotated
-
-
-def _write_png(path: Path, image: ImageArray) -> None:
-    success, encoded = cv2.imencode(".png", image)
-    if not success:
-        raise OSError(f"Unable to encode output image: {path.name}")
-    with path.open("xb") as destination:
-        destination.write(encoded.tobytes())
 
 
 def save_verification_images(
